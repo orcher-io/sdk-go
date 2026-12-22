@@ -1,0 +1,20 @@
+[package]
+name = "orcher_core_testlib"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "The core library's C interface with test calls, for the Go loader's tests"
+
+[lib]
+name = "orcher_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+# The real core, so the tests run its runtime, gRPC and TLS inside Go.
+orcher-sdk-core = "0.27.1"
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+strip = true
+
+[workspace]
