@@ -30,8 +30,9 @@ const (
 
 // How a call ended, as the library reports it.
 const (
-	statusOK    = 0
-	statusEnded = 1
+	statusOK        = 0
+	statusEnded     = 1
+	statusCancelled = 2
 )
 
 // ErrEnded is returned by a pull once there is nothing more to pull.
@@ -41,7 +42,7 @@ var ErrEnded = errors.New("orcher: no more work")
 type Error struct {
 	// Status is the library's status, always negative.
 	Status int64
-	// Encoded is the encoded error message; the caller knows its type.
+	// Encoded is an encoded orcher.client.v1.ClientError.
 	Encoded []byte
 }
 
@@ -57,11 +58,20 @@ type completion struct {
 	status int64
 	ptr    uintptr
 	len    uintptr
+	handle uintptr
+}
+
+// Answer is what a call that succeeded returned.
+type Answer struct {
+	// Data is the answer's encoded message; nil when it has none.
+	Data []byte
+	// Handle is the host that was started, for the call that starts one.
+	Handle uintptr
 }
 
 type answer struct {
+	Answer
 	status int64
-	data   []byte
 }
 
 // Library is the loaded core library and its runtime. It lives as long as the
@@ -89,7 +99,7 @@ func Load(image []byte) (*Library, error) {
 	l := &Library{handle: handle, waiting: make(map[uint64]chan answer)}
 
 	var abiVersion func() uint32
-	var runtimeNew func() uintptr
+	var runtimeNew func(workerThreads uint32) uintptr
 	for _, f := range []struct {
 		name string
 		fn   any
@@ -110,7 +120,7 @@ func Load(image []byte) (*Library, error) {
 			}
 		}
 	}
-	if l.runtime = runtimeNew(); l.runtime == 0 {
+	if l.runtime = runtimeNew(0); l.runtime == 0 {
 		return nil, errors.New("orcher: the core library could not start its runtime")
 	}
 	go l.deliver()
@@ -131,14 +141,15 @@ func (l *Library) Bind(name string, fn any) error {
 }
 
 // Call starts a call and waits for its answer. start is given the request id
-// to pass to the library, and must start exactly one call with it.
+// to pass to the library, must start exactly one call with it, and returns
+// what the library did: 0 once the call is started.
 //
 // When ctx ends first the call is cancelled, and Call still waits for its
 // answer, which then comes at once. An answer that won the race is returned as
 // usual, so work the library handed over is never lost.
-func (l *Library) Call(ctx context.Context, start func(id uint64)) ([]byte, error) {
+func (l *Library) Call(ctx context.Context, start func(id uint64) int32) (Answer, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return Answer{}, err
 	}
 	arrived := make(chan answer, 1)
 	l.mu.Lock()
@@ -147,7 +158,12 @@ func (l *Library) Call(ctx context.Context, start func(id uint64)) ([]byte, erro
 	l.waiting[id] = arrived
 	l.mu.Unlock()
 
-	start(id)
+	if started := start(id); started != 0 {
+		l.mu.Lock()
+		delete(l.waiting, id)
+		l.mu.Unlock()
+		return Answer{}, fmt.Errorf("orcher: the core library did not start the call (%d)", started)
+	}
 
 	var a answer
 	select {
@@ -155,17 +171,17 @@ func (l *Library) Call(ctx context.Context, start func(id uint64)) ([]byte, erro
 	case <-ctx.Done():
 		l.cancel(l.runtime, id)
 		a = <-arrived
-		if a.status != statusOK {
-			return nil, ctx.Err()
-		}
 	}
-	switch {
-	case a.status == statusOK:
-		return a.data, nil
-	case a.status == statusEnded:
-		return nil, ErrEnded
+	switch a.status {
+	case statusOK:
+		return a.Answer, nil
+	case statusEnded:
+		return Answer{}, ErrEnded
+	case statusCancelled:
+		// Only this call cancels its request, and only when ctx has ended.
+		return Answer{}, ctx.Err()
 	default:
-		return nil, &Error{Status: a.status, Encoded: a.data}
+		return Answer{}, &Error{Status: a.status, Encoded: a.Data}
 	}
 }
 
@@ -175,7 +191,7 @@ func (l *Library) deliver() {
 	for {
 		n := l.wait(l.runtime, &batch[0], waitBatch, waitMillis)
 		for _, c := range batch[:n] {
-			a := answer{status: c.status, data: l.take(c.ptr, c.len)}
+			a := answer{Answer{Data: l.take(c.ptr, c.len), Handle: c.handle}, c.status}
 			l.mu.Lock()
 			arrived := l.waiting[c.id]
 			delete(l.waiting, c.id)

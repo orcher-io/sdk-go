@@ -19,9 +19,9 @@ import (
 var soak = flag.Duration("soak", 2*time.Second, "how long TestUnderLoad runs")
 
 var (
-	testEcho             func(rt uintptr, id uint64, ptr *byte, length uintptr, delayMillis uint64)
-	testEnded, testPanic func(rt uintptr, id uint64)
-	testConnect          func(rt uintptr, id uint64, ptr *byte, length uintptr)
+	testEcho             func(rt uintptr, id uint64, ptr *byte, length uintptr, delayMillis uint64) int32
+	testEnded, testPanic func(rt uintptr, id uint64) int32
+	testConnect          func(rt uintptr, id uint64, ptr *byte, length uintptr) int32
 	loadTestLibrary      = sync.OnceValues(loadTestLibraryNow)
 )
 
@@ -66,10 +66,11 @@ func library(t *testing.T) *Library {
 }
 
 func echo(ctx context.Context, l *Library, data []byte, delay time.Duration) ([]byte, error) {
-	return l.Call(ctx, func(id uint64) {
+	a, err := l.Call(ctx, func(id uint64) int32 {
 		ptr, n := Bytes(data)
-		testEcho(l.Runtime(), id, ptr, n, uint64(delay.Milliseconds()))
+		return testEcho(l.Runtime(), id, ptr, n, uint64(delay.Milliseconds()))
 	})
+	return a.Data, err
 }
 
 func TestAnAnswerIsWhatWasSent(t *testing.T) {
@@ -85,15 +86,27 @@ func TestAnAnswerIsWhatWasSent(t *testing.T) {
 
 func TestAPullThatEnded(t *testing.T) {
 	l := library(t)
-	_, err := l.Call(t.Context(), func(id uint64) { testEnded(l.Runtime(), id) })
+	_, err := l.Call(t.Context(), func(id uint64) int32 { return testEnded(l.Runtime(), id) })
 	if !errors.Is(err, ErrEnded) {
 		t.Fatal(err)
 	}
 }
 
+func TestACallTheLibraryDoesNotStart(t *testing.T) {
+	l := library(t)
+	// No runtime, so nothing is queued and no answer will come.
+	_, err := l.Call(t.Context(), func(id uint64) int32 { return testEnded(0, id) })
+	if err == nil {
+		t.Fatal("it succeeded")
+	}
+	if len(l.waiting) != 0 {
+		t.Fatal("the call is still waiting")
+	}
+}
+
 func TestAPanicInTheLibraryIsAnError(t *testing.T) {
 	l := library(t)
-	_, err := l.Call(t.Context(), func(id uint64) { testPanic(l.Runtime(), id) })
+	_, err := l.Call(t.Context(), func(id uint64) int32 { return testPanic(l.Runtime(), id) })
 	var refused *Error
 	if !errors.As(err, &refused) || refused.Status >= 0 || len(refused.Encoded) == 0 {
 		t.Fatal(err)
@@ -110,9 +123,9 @@ func TestTheCoreReportsAConnectionItCannotMake(t *testing.T) {
 	address := listener.Addr().String()
 	listener.Close()
 	for _, scheme := range []string{"http://", "https://"} {
-		_, err = l.Call(t.Context(), func(id uint64) {
+		_, err = l.Call(t.Context(), func(id uint64) int32 {
 			ptr, n := Bytes([]byte(scheme + address))
-			testConnect(l.Runtime(), id, ptr, n)
+			return testConnect(l.Runtime(), id, ptr, n)
 		})
 		var refused *Error
 		if !errors.As(err, &refused) || !strings.Contains(strings.ToLower(string(refused.Encoded)), "connect") {
