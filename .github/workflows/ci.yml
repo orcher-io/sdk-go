@@ -1,0 +1,105 @@
+name: CI
+
+# Runs on GitHub-hosted runners only. Pull requests from forks run here too,
+# so this workflow must never target a self-hosted runner or read secrets.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TESTLIB: internal/core/testlib/Cargo.toml
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: internal/core/testlib
+      - name: Go is formatted
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go.mod is tidy
+        run: go mod tidy -diff
+      - name: Every platform compiles without cgo
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            echo "$target"
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go vet ./...
+          done
+      - run: cargo fmt --manifest-path "$TESTLIB" --check
+      - run: cargo clippy --manifest-path "$TESTLIB" --release --all-targets -- -D warnings
+      - run: cargo build --manifest-path "$TESTLIB" --release
+      - run: go test -race ./...
+
+  # The library runs inside Go on every platform it ships for.
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: internal/core/testlib
+      - run: cargo build --manifest-path ${{ env.TESTLIB }} --release
+      - run: go test -v ./... -args -soak 60s
+
+  # Alpine needs its loader named at build time, and no C compiler.
+  alpine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: internal/core/testlib
+      # Linked by zig, as the released library is: linked by gcc it would need
+      # libgcc_s, which the Alpine image does not have.
+      - name: Build the library for Alpine
+        env:
+          RUSTFLAGS: -C target-feature=-crt-static
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          . "$RUNNER_TEMP/zig/bin/activate"
+          pip install --quiet cargo-zigbuild==0.25.1 ziglang==0.17.1
+          cargo zigbuild --manifest-path "$TESTLIB" --release --target "$TARGET"
+      - name: Test on Alpine
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e CGO_ENABLED=0 \
+            -e ORCHER_TEST_LIBRARY="/src/internal/core/testlib/target/$TARGET/release/liborcher_core.so" \
+            golang:1.27-alpine \
+            go test -v -ldflags "-I /lib/ld-musl-${{ matrix.arch }}.so.1" ./... -args -soak 60s
