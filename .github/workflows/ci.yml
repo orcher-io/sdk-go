@@ -66,7 +66,8 @@ jobs:
         with:
           workspaces: internal/core/testlib
       - run: cargo build --manifest-path ${{ env.TESTLIB }} --release
-      - run: go test -v ./... -args -soak 60s
+      - run: go test -v ./...
+      - run: go test -v -run TestUnderLoad ./internal/core -args -soak 60s
 
   # Alpine needs its loader named at build time, and no C compiler.
   alpine:
@@ -102,4 +103,6 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src -e CGO_ENABLED=0 \
             -e ORCHER_TEST_LIBRARY="/src/internal/core/testlib/target/$TARGET/release/liborcher_core.so" \
             golang:1.27-alpine \
-            go test -v -ldflags "-I /lib/ld-musl-${{ matrix.arch }}.so.1" ./... -args -soak 60s
+            sh -c 'flags="-I /lib/ld-musl-${{ matrix.arch }}.so.1" &&
+              go test -v -ldflags "$flags" ./... &&
+              go test -v -ldflags "$flags" -run TestUnderLoad ./internal/core -args -soak 60s'
