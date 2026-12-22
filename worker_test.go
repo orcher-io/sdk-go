@@ -46,7 +46,7 @@ func TestAWorkerSaysAllThatIsWrong(t *testing.T) {
 
 func TestADefinitionRegistersItself(t *testing.T) {
 	workflow := Workflow("registered", func(*WorkflowContext, empty) (empty, error) { return empty{}, nil })
-	workflows, tasks := definitions.all()
+	workflows, tasks, _ := definitions.all()
 	var found bool
 	for _, d := range workflows {
 		found = found || d == workflow.definition
@@ -60,6 +60,7 @@ func TestADefinitionRegistersItself(t *testing.T) {
 type fakeHost struct {
 	stop       chan bool
 	heartbeats []*host.TaskHeartbeat
+	appends    []*host.StreamAppend
 	cancel     bool
 }
 
@@ -72,6 +73,15 @@ func (h *fakeHost) Heartbeat(data []byte) ([]byte, error) {
 	}
 	h.heartbeats = append(h.heartbeats, &heartbeat)
 	return proto.Marshal(&host.HeartbeatAnswer{CancelRequested: h.cancel})
+}
+
+func (h *fakeHost) AppendStream(data []byte) ([]byte, error) {
+	var written host.StreamAppend
+	if err := proto.Unmarshal(data, &written); err != nil {
+		return nil, err
+	}
+	h.appends = append(h.appends, &written)
+	return proto.Marshal(&host.StreamAppended{Offsets: []uint64{uint64(len(h.appends) + 6)}, CancelRequested: h.cancel})
 }
 
 func runTask(t *testing.T, h *fakeHost, task AnyTask, assignment *host.TaskAssignment) *host.TaskOutcome {

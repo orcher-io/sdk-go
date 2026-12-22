@@ -4,11 +4,12 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 )
 
-// definitions is every workflow, task, query and update the program defines. A definition
+// definitions is every workflow, task, actor, query and update the program defines. A definition
 // registers itself when it is made, which for a package's variables is before
 // main runs, and a worker runs all of them unless it is given a list.
 var definitions registry
@@ -17,6 +18,7 @@ type registry struct {
 	mu        sync.Mutex
 	workflows []*workflowDefinition
 	tasks     []*taskDefinition
+	actors    []*ActorDef
 	queries   []*handlerDefinition
 	updates   []*handlerDefinition
 }
@@ -33,10 +35,16 @@ func (r *registry) addTask(d *taskDefinition) {
 	r.tasks = append(r.tasks, d)
 }
 
-func (r *registry) all() ([]*workflowDefinition, []*taskDefinition) {
+func (r *registry) addActor(d *ActorDef) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]*workflowDefinition(nil), r.workflows...), append([]*taskDefinition(nil), r.tasks...)
+	r.actors = append(r.actors, d)
+}
+
+func (r *registry) all() ([]*workflowDefinition, []*taskDefinition, []*ActorDef) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.workflows), slices.Clone(r.tasks), slices.Clone(r.actors)
 }
 
 func (r *registry) addHandler(list *[]*handlerDefinition, d *handlerDefinition) {

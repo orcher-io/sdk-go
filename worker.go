@@ -34,6 +34,7 @@ const (
 	defaultNamespace   = "default"
 	defaultConcurrency = 100
 	defaultPollers     = 4
+	defaultMaxSessions = 10
 	defaultGraceTime   = 30 * time.Second
 
 	// settleTime is how long a stopping worker waits for tasks whose context
@@ -66,6 +67,7 @@ type WorkerBuilder struct {
 	logger    *slog.Logger
 	workflows []AnyWorkflow
 	tasks     []AnyTask
+	actors    []*ActorDef
 	limited   bool
 	problems  []error
 }
@@ -84,13 +86,16 @@ func NewWorkerBuilder() *WorkerBuilder {
 	return &WorkerBuilder{
 		logger: slog.Default(),
 		options: &host.HostOptions{
-			Connection:             &host.ConnectOptions{Url: defaultServerURL, Namespace: defaultNamespace},
-			VersionId:              strings.TrimSpace(os.Getenv("ORCHER_VERSION_ID")),
-			MaxConcurrentWorkflows: defaultConcurrency,
-			MaxConcurrentTasks:     defaultConcurrency,
-			WorkflowPollers:        defaultPollers,
-			TaskPollers:            defaultPollers,
-			ShutdownGrace:          durationpb.New(defaultGraceTime),
+			Connection:                   &host.ConnectOptions{Url: defaultServerURL, Namespace: defaultNamespace},
+			VersionId:                    strings.TrimSpace(os.Getenv("ORCHER_VERSION_ID")),
+			MaxConcurrentWorkflows:       defaultConcurrency,
+			MaxConcurrentTasks:           defaultConcurrency,
+			WorkflowPollers:              defaultPollers,
+			TaskPollers:                  defaultPollers,
+			ActorPollers:                 defaultPollers,
+			MaxConcurrentActorOperations: defaultConcurrency,
+			MaxSessions:                  defaultMaxSessions,
+			ShutdownGrace:                durationpb.New(defaultGraceTime),
 		},
 	}
 }
@@ -168,6 +173,20 @@ func (b *WorkerBuilder) MaxConcurrentTasks(n int) *WorkerBuilder {
 	return b
 }
 
+// MaxConcurrentActorOperations is how many operations on actors the worker
+// runs at once. The default is 100.
+func (b *WorkerBuilder) MaxConcurrentActorOperations(n int) *WorkerBuilder {
+	b.options.MaxConcurrentActorOperations = b.count("MaxConcurrentActorOperations", n, 1)
+	return b
+}
+
+// MaxSessions is how many sessions the worker holds at once. The default is
+// 10. See WorkflowContext.CreateSession.
+func (b *WorkerBuilder) MaxSessions(n int) *WorkerBuilder {
+	b.options.MaxSessions = b.count("MaxSessions", n, 1)
+	return b
+}
+
 // WorkflowPollerCount is how many requests for workflows are open at once. The
 // default is 4.
 func (b *WorkerBuilder) WorkflowPollerCount(n int) *WorkerBuilder {
@@ -179,6 +198,13 @@ func (b *WorkerBuilder) WorkflowPollerCount(n int) *WorkerBuilder {
 // is 4.
 func (b *WorkerBuilder) TaskPollerCount(n int) *WorkerBuilder {
 	b.options.TaskPollers = b.count("TaskPollerCount", n, 1)
+	return b
+}
+
+// ActorPollerCount is how many requests for operations on actors are open at
+// once. The default is 4.
+func (b *WorkerBuilder) ActorPollerCount(n int) *WorkerBuilder {
+	b.options.ActorPollers = b.count("ActorPollerCount", n, 1)
 	return b
 }
 
@@ -207,17 +233,21 @@ func (b *WorkerBuilder) Logger(logger *slog.Logger) *WorkerBuilder {
 	return b
 }
 
-// Workflows limits the worker to the workflows and tasks listed here and in
-// Tasks, for a program that runs several workers.
+// Workflows limits the worker to what is listed here, in Tasks and in Actors, for a program that runs several workers.
 func (b *WorkerBuilder) Workflows(workflows ...AnyWorkflow) *WorkerBuilder {
 	b.workflows, b.limited = append(b.workflows, workflows...), true
 	return b
 }
 
-// Tasks limits the worker to the tasks and workflows listed here and in
-// Workflows.
+// Tasks limits the worker to what is listed here, in Workflows and in Actors.
 func (b *WorkerBuilder) Tasks(tasks ...AnyTask) *WorkerBuilder {
 	b.tasks, b.limited = append(b.tasks, tasks...), true
+	return b
+}
+
+// Actors limits the worker to what is listed here, in Workflows and in Tasks.
+func (b *WorkerBuilder) Actors(actors ...*ActorDef) *WorkerBuilder {
+	b.actors, b.limited = append(b.actors, actors...), true
 	return b
 }
 
@@ -227,12 +257,13 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	workflows, tasks := definitions.all()
+	workflows, tasks, actors := definitions.all()
 	// Those with no function are run by another program.
 	workflows = slices.DeleteFunc(workflows, func(d *workflowDefinition) bool { return d.run == nil })
 	tasks = slices.DeleteFunc(tasks, func(d *taskDefinition) bool { return d.run == nil })
+	actors = slices.DeleteFunc(actors, func(d *ActorDef) bool { return len(d.runs()) == 0 })
 	if b.limited {
-		workflows, tasks = nil, nil
+		workflows, tasks, actors = nil, nil, nil
 		for _, w := range b.workflows {
 			if d := w.workflowDefinition(); !slices.Contains(workflows, d) {
 				workflows = append(workflows, d)
@@ -243,14 +274,19 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 				tasks = append(tasks, d)
 			}
 		}
+		for _, d := range b.actors {
+			if !slices.Contains(actors, d) {
+				actors = append(actors, d)
+			}
+		}
 	}
 
 	problems := slices.Clone(b.problems)
 	if b.options.TaskQueue == "" {
 		problems = append(problems, errors.New("a worker needs a TaskQueue"))
 	}
-	if len(workflows)+len(tasks) == 0 {
-		problems = append(problems, errors.New("there is nothing to run: the program defines no workflow and no task. "+
+	if len(workflows)+len(tasks)+len(actors) == 0 {
+		problems = append(problems, errors.New("there is nothing to run: the program defines no workflow, no task and no actor. "+
 			`A package that is not imported is not part of it; import it with import _ "path/of/package"`))
 	}
 	options := proto.CloneOf(b.options)
@@ -274,6 +310,14 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 	for _, d := range tasks {
 		check("task", d.name, d.site, d.run != nil)
 		options.TaskTypes = append(options.TaskTypes, d.name)
+	}
+	for _, d := range actors {
+		operations := d.runs()
+		check("actor", d.name, d.site, len(operations) > 0)
+		for _, o := range operations {
+			check("operation", d.name+"."+o.name, o.site, o.name != "")
+			options.ActorHandlers = append(options.ActorHandlers, &host.ActorHandler{ActorName: d.name, Operation: o.name, Mode: o.mode})
+		}
 	}
 	// One with no function is answered by the workflows that register one.
 	for _, d := range queries {
@@ -303,6 +347,7 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		tasks:     tasks,
 		queries:   queries,
 		updates:   updates,
+		actors:    actors,
 		stopping:  make(chan struct{}),
 		stopped:   make(chan struct{}),
 	}, nil
@@ -315,6 +360,7 @@ type Worker struct {
 	log       *slog.Logger
 	workflows []*workflowDefinition
 	tasks     []*taskDefinition
+	actors    []*ActorDef
 	queries   []*handlerDefinition
 	updates   []*handlerDefinition
 
@@ -405,8 +451,12 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 		return coreFailure(err)
 	}
+	actorNames := make([]string, len(w.actors))
+	for i, d := range w.actors {
+		actorNames[i] = d.name
+	}
 	w.log.Info("worker started", "task_queue", w.options.TaskQueue,
-		"workflows", w.options.WorkflowTypes, "tasks", w.options.TaskTypes)
+		"workflows", w.options.WorkflowTypes, "tasks", w.options.TaskTypes, "actors", actorNames)
 
 	// Tasks go on after ctx ends, for the grace time.
 	work, giveUp := context.WithCancel(context.WithoutCancel(ctx))
@@ -431,6 +481,8 @@ func (w *Worker) Run(ctx context.Context) error {
 	for _, d := range w.tasks {
 		tasks.tasks[d.name] = d
 	}
+
+	actors := newActorsRunner(w.actors, running, w.log)
 
 	var pulls, handlers sync.WaitGroup
 	if len(w.workflows) > 0 {
@@ -460,6 +512,22 @@ func (w *Worker) Run(ctx context.Context) error {
 					return err
 				}
 				return running.CompleteTask(outcome)
+			})
+		})
+	}
+
+	if len(w.actors) > 0 {
+		pulls.Go(func() {
+			w.pull(&handlers, w.options.MaxConcurrentActorOperations, running.NextActorOperation, func(data []byte) error {
+				var operation host.ActorOperation
+				if err := proto.Unmarshal(data, &operation); err != nil {
+					return err
+				}
+				result, err := proto.Marshal(actors.run(work, &operation))
+				if err != nil {
+					return err
+				}
+				return running.CompleteActorOperation(result)
 			})
 		})
 	}

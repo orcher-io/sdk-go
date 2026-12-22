@@ -20,6 +20,13 @@ type API struct {
 	completeTask       func(host uintptr, id uint64, outcome *byte, length uintptr) int32
 	taskCancelled      func(host uintptr, id uint64, token *byte, length uintptr) int32
 	heartbeat          func(host uintptr, heartbeat *byte, length uintptr, out *buffer) int64
+	appendStream       func(host uintptr, id uint64, append *byte, length uintptr) int32
+	nextActor          func(host uintptr, id uint64) int32
+	completeActor      func(host uintptr, id uint64, result *byte, length uintptr) int32
+	getState           func(host uintptr, id uint64, call *byte, length uintptr) int32
+	setState           func(host uintptr, id uint64, call *byte, length uintptr) int32
+	deleteState        func(host uintptr, id uint64, call *byte, length uintptr) int32
+	listStateKeys      func(host uintptr, id uint64, call *byte, length uintptr) int32
 	checkpoint         func(host uintptr, progress *byte, length uintptr, out *buffer) int64
 
 	clientConnect func(runtime uintptr, options *byte, length uintptr, client *uintptr, failure *buffer) int64
@@ -52,6 +59,13 @@ func Open(image []byte) (*API, error) {
 		{"orcher_host_complete_task", &a.completeTask},
 		{"orcher_host_task_cancelled", &a.taskCancelled},
 		{"orcher_host_heartbeat", &a.heartbeat},
+		{"orcher_host_append_stream", &a.appendStream},
+		{"orcher_host_next_actor_operation", &a.nextActor},
+		{"orcher_host_complete_actor_operation", &a.completeActor},
+		{"orcher_host_get_state", &a.getState},
+		{"orcher_host_set_state", &a.setState},
+		{"orcher_host_delete_state", &a.deleteState},
+		{"orcher_host_list_state_keys", &a.listStateKeys},
 		{"orcher_host_checkpoint_activation", &a.checkpoint},
 		{"orcher_client_connect", &a.clientConnect},
 		{"orcher_client_free", &a.clientFree},
@@ -136,6 +150,32 @@ func (h *Host) TaskCancelled(token []byte) (bool, error) {
 	answer, err := h.send(h.api.taskCancelled, token)
 	return len(answer) == 1 && answer[0] == 1, err
 }
+
+// AppendStream writes an encoded StreamAppend and returns the encoded
+// StreamAppended.
+func (h *Host) AppendStream(append []byte) ([]byte, error) { return h.send(h.api.appendStream, append) }
+
+// NextActorOperation waits for an operation on an actor: an encoded
+// ActorOperation, or ErrEnded once the host has stopped.
+func (h *Host) NextActorOperation() ([]byte, error) { return h.call(h.api.nextActor) }
+
+// CompleteActorOperation hands back an encoded ActorResult.
+func (h *Host) CompleteActorOperation(result []byte) error {
+	_, err := h.send(h.api.completeActor, result)
+	return err
+}
+
+// GetState takes an encoded GetState and returns an encoded StateEntry.
+func (h *Host) GetState(call []byte) ([]byte, error) { return h.send(h.api.getState, call) }
+
+// SetState takes an encoded SetState and returns an encoded StateWritten.
+func (h *Host) SetState(call []byte) ([]byte, error) { return h.send(h.api.setState, call) }
+
+// DeleteState takes an encoded DeleteState and returns an encoded StateDeleted.
+func (h *Host) DeleteState(call []byte) ([]byte, error) { return h.send(h.api.deleteState, call) }
+
+// ListStateKeys takes an encoded ListStateKeys and returns an encoded StateKeys.
+func (h *Host) ListStateKeys(call []byte) ([]byte, error) { return h.send(h.api.listStateKeys, call) }
 
 // Heartbeat sends an encoded TaskHeartbeat and returns the encoded
 // HeartbeatAnswer. It does not wait.
