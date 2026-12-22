@@ -1,0 +1,284 @@
+package orcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/orcher-io/sdk-go/internal/core"
+	"github.com/orcher-io/sdk-go/internal/proto/client"
+	"github.com/orcher-io/sdk-go/internal/proto/host"
+)
+
+// ClientConfig says where the engine is, and how to reach it.
+type ClientConfig struct {
+	// ServerURL is where the engine is. The default is
+	// http://localhost:50051.
+	ServerURL string
+	// Namespace is the namespace the client works in. The default is
+	// "default".
+	Namespace string
+	// APIKey is sent with every call.
+	APIKey string
+	// OrganizationID names the organization, for an engine that serves
+	// several.
+	OrganizationID string
+	// TLS is TLS beyond what an https URL gives by itself.
+	TLS *TLSConfig
+	// ConnectionTimeout is how long to wait for a connection.
+	ConnectionTimeout time.Duration
+}
+
+// Client starts workflows and works with them. It is safe for use by several
+// goroutines, and one is enough for a program.
+type Client struct{ connection *core.Client }
+
+// NewClient makes a client. It connects on its first call.
+func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	library, err := coreLibrary()
+	if err != nil {
+		return nil, err
+	}
+	options, err := proto.Marshal(&host.ConnectOptions{
+		Url:            orDefault(config.ServerURL, defaultServerURL),
+		Namespace:      orDefault(config.Namespace, defaultNamespace),
+		ApiKey:         config.APIKey,
+		OrganizationId: config.OrganizationID,
+		Tls:            config.TLS.options(),
+		ConnectTimeout: optionalDuration(config.ConnectionTimeout),
+	})
+	if err != nil {
+		return nil, err
+	}
+	connection, err := library.Connect(options)
+	if err != nil {
+		return nil, coreFailure(err)
+	}
+	c := &Client{connection}
+	// Every call holds the client, so no call runs when it is freed.
+	runtime.AddCleanup(c, func(connection *core.Client) { connection.Free() }, connection)
+	return c, nil
+}
+
+func orDefault(value, byDefault string) string {
+	if value == "" {
+		return byDefault
+	}
+	return value
+}
+
+// call makes a client call and returns its answer.
+func (c *Client) call(ctx context.Context, workflowID string, call *client.ClientCall) (*client.ClientAnswer, error) {
+	defer runtime.KeepAlive(c)
+	if deadline, ok := ctx.Deadline(); ok {
+		call.Timeout = optionalDuration(max(time.Until(deadline), time.Millisecond))
+	}
+	data, err := proto.Marshal(call)
+	if err != nil {
+		return nil, err
+	}
+	data, err = c.connection.Call(ctx, data)
+	if err != nil {
+		return nil, coreFailure(err)
+	}
+	var answer client.ClientAnswer
+	if err := proto.Unmarshal(data, &answer); err != nil {
+		return nil, fmt.Errorf("orcher: reading the engine's answer: %w", err)
+	}
+	if failure := answer.GetError(); failure != nil {
+		if ctx.Err() != nil && failure.GetCode() == client.ErrorCode_ERROR_CODE_TIMEOUT {
+			return nil, ctx.Err()
+		}
+		return nil, clientFailure(failure, workflowID)
+	}
+	return &answer, nil
+}
+
+// WorkflowIDReusePolicy says what starting a workflow does when its id has
+// been used.
+type WorkflowIDReusePolicy int
+
+const (
+	// AllowDuplicate starts a new run once the earlier one has ended. It is
+	// the default.
+	AllowDuplicate WorkflowIDReusePolicy = iota + 1
+	// AllowDuplicateFailedOnly starts a new run only when the earlier one did
+	// not complete.
+	AllowDuplicateFailedOnly
+	// RejectDuplicate never uses an id twice.
+	RejectDuplicate
+	// TerminateIfRunning ends the earlier run if it is still running.
+	TerminateIfRunning
+)
+
+// StartWorkflowOptions says how a workflow starts. A field left at zero takes
+// its default.
+type StartWorkflowOptions struct {
+	// WorkflowID names the workflow. The default is a random UUID.
+	WorkflowID string
+	// TaskQueue is the queue its worker serves. It is required.
+	TaskQueue string
+	// WorkflowExecutionTimeout is how long the workflow may take in all, its
+	// retries and restarts included.
+	WorkflowExecutionTimeout time.Duration
+	// WorkflowRunTimeout is how long one run of it may take.
+	WorkflowRunTimeout time.Duration
+	// WorkflowTaskTimeout is how long a worker has to take it one step on.
+	WorkflowTaskTimeout time.Duration
+	// CronSchedule starts it again and again, such as "0 9 * * *" for every
+	// day at nine.
+	CronSchedule string
+	// RetryPolicy runs it again when it fails. By default it is not retried.
+	RetryPolicy *RetryPolicy
+	// WorkflowIDReusePolicy says what to do when the id has been used.
+	WorkflowIDReusePolicy WorkflowIDReusePolicy
+	// Priority runs it before waiting workflows of a lower priority.
+	Priority uint32
+}
+
+// StartWorkflow starts a workflow and returns a handle on it. It does not wait
+// for the workflow.
+func (c *Client) StartWorkflow[I, O any](ctx context.Context, workflow *WorkflowDef[I, O], input I, options StartWorkflowOptions) (*WorkflowHandle[O], error) {
+	name := workflow.definition.name
+	if options.TaskQueue == "" {
+		return nil, named("workflow", name, errors.New("StartWorkflowOptions needs a TaskQueue"))
+	}
+	data, err := encode(input)
+	if err != nil {
+		return nil, named("the input of workflow", name, err)
+	}
+	start := &client.StartWorkflow{
+		WorkflowId:       orDefault(options.WorkflowID, newUUID()),
+		WorkflowType:     name,
+		TaskQueue:        options.TaskQueue,
+		Input:            data,
+		ExecutionTimeout: optionalDuration(options.WorkflowExecutionTimeout),
+		RunTimeout:       optionalDuration(options.WorkflowRunTimeout),
+		TaskTimeout:      optionalDuration(options.WorkflowTaskTimeout),
+		CronSchedule:     options.CronSchedule,
+		IdReusePolicy:    client.IdReusePolicy(options.WorkflowIDReusePolicy),
+		Priority:         options.Priority,
+	}
+	if options.RetryPolicy != nil {
+		start.RetryPolicy = options.RetryPolicy.client()
+	}
+	answer, err := c.call(ctx, start.WorkflowId, &client.ClientCall{Call: &client.ClientCall_StartWorkflow{StartWorkflow: start}})
+	if err != nil {
+		return nil, err
+	}
+	ref := answer.GetStarted().GetWorkflow()
+	return &WorkflowHandle[O]{client: c, workflowID: ref.GetWorkflowId(), runID: ref.GetRunId()}, nil
+}
+
+// GetWorkflowHandle is a handle on a workflow that was started before, or
+// elsewhere. It makes no call, so it does not say whether the workflow exists.
+func (c *Client) GetWorkflowHandle[I, O any](_ *WorkflowDef[I, O], workflowID string) *WorkflowHandle[O] {
+	return &WorkflowHandle[O]{client: c, workflowID: workflowID}
+}
+
+// WorkflowHandle works with a workflow that returns an O.
+type WorkflowHandle[O any] struct {
+	client     *Client
+	workflowID string
+	runID      string
+}
+
+// WorkflowID is the workflow's id.
+func (h *WorkflowHandle[O]) WorkflowID() string { return h.workflowID }
+
+// RunID is the run the handle is for, or empty for the latest.
+func (h *WorkflowHandle[O]) RunID() string { return h.runID }
+
+func (h *WorkflowHandle[O]) ref() *client.WorkflowRef {
+	return &client.WorkflowRef{WorkflowId: h.workflowID, RunId: h.runID}
+}
+
+// Result waits for the workflow to end and returns its result, for as long as
+// ctx allows. A workflow that ended without a result returns a WorkflowError.
+func (h *WorkflowHandle[O]) Result(ctx context.Context) (O, error) {
+	var zero O
+	wait := &client.WaitForResult{Workflow: h.ref()}
+	if deadline, ok := ctx.Deadline(); ok {
+		wait.Wait = optionalDuration(max(time.Until(deadline), time.Millisecond))
+	}
+	answer, err := h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_WaitForResult{WaitForResult: wait}})
+	if err != nil {
+		return zero, err
+	}
+	result, err := decode[O](answer.GetResult().GetValue())
+	if err != nil {
+		return zero, named("the result of workflow", h.workflowID, err)
+	}
+	return result, nil
+}
+
+// WorkflowStatus is where a workflow is.
+type WorkflowStatus int
+
+const (
+	StatusRunning WorkflowStatus = iota + 1
+	StatusCompleted
+	StatusFailed
+	StatusCancelled
+	StatusTerminated
+	StatusTimedOut
+	StatusRestartedFresh
+)
+
+func (s WorkflowStatus) String() string {
+	names := [...]string{"UNSPECIFIED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT", "RESTARTED_FRESH"}
+	if s < 0 || int(s) >= len(names) {
+		return names[0]
+	}
+	return names[s]
+}
+
+// Status is where the workflow is now.
+func (h *WorkflowHandle[O]) Status(ctx context.Context) (WorkflowStatus, error) {
+	answer, err := h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_GetStatus{GetStatus: &client.GetStatus{Workflow: h.ref()}}})
+	if err != nil {
+		return 0, err
+	}
+	return WorkflowStatus(answer.GetStatus()), nil
+}
+
+// CancelOptions says how a workflow is asked to cancel.
+type CancelOptions struct {
+	// CleanupTimeout is how long the workflow may clean up for before the
+	// engine terminates it. By default there is no limit.
+	CleanupTimeout time.Duration
+}
+
+// Cancel asks the workflow to cancel. Its next wait returns
+// ErrWorkflowCanceled, and it may clean up before it ends.
+func (h *WorkflowHandle[O]) Cancel(ctx context.Context) error {
+	return h.CancelWithOptions(ctx, CancelOptions{})
+}
+
+// CancelWithOptions is Cancel with options.
+func (h *WorkflowHandle[O]) CancelWithOptions(ctx context.Context, options CancelOptions) error {
+	if options.CleanupTimeout < 0 {
+		return fmt.Errorf("orcher: CleanupTimeout must not be negative, got %v", options.CleanupTimeout)
+	}
+	_, err := h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_Cancel{Cancel: &client.Cancel{
+		Workflow:       h.ref(),
+		CleanupTimeout: optionalDuration(options.CleanupTimeout),
+	}}})
+	return err
+}
+
+// Terminate ends the workflow at once, with no chance to clean up.
+func (h *WorkflowHandle[O]) Terminate(ctx context.Context, reason string) error {
+	_, err := h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_Terminate{Terminate: &client.Terminate{
+		Workflow: h.ref(),
+		Reason:   reason,
+	}}})
+	return err
+}
