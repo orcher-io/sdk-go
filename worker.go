@@ -228,6 +228,9 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		return nil, err
 	}
 	workflows, tasks := definitions.all()
+	// Those with no function are run by another program.
+	workflows = slices.DeleteFunc(workflows, func(d *workflowDefinition) bool { return d.run == nil })
+	tasks = slices.DeleteFunc(tasks, func(d *taskDefinition) bool { return d.run == nil })
 	if b.limited {
 		workflows, tasks = nil, nil
 		for _, w := range b.workflows {
@@ -251,6 +254,7 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 			`A package that is not imported is not part of it; import it with import _ "path/of/package"`))
 	}
 	options := proto.CloneOf(b.options)
+	queries, updates := definitions.handlers()
 	sites := make(map[string]string)
 	check := func(what, name, site string, runs bool) {
 		switch first := sites[what+name]; {
@@ -271,6 +275,13 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		check("task", d.name, d.site, d.run != nil)
 		options.TaskTypes = append(options.TaskTypes, d.name)
 	}
+	// One with no function is answered by the workflows that register one.
+	for _, d := range queries {
+		check("query", d.name, d.site, true)
+	}
+	for _, d := range updates {
+		check("update", d.name, d.site, true)
+	}
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("orcher: the worker cannot start: %w", errors.Join(problems...))
 	}
@@ -290,6 +301,8 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		log:       b.logger,
 		workflows: workflows,
 		tasks:     tasks,
+		queries:   queries,
+		updates:   updates,
 		stopping:  make(chan struct{}),
 		stopped:   make(chan struct{}),
 	}, nil
@@ -302,6 +315,8 @@ type Worker struct {
 	log       *slog.Logger
 	workflows []*workflowDefinition
 	tasks     []*taskDefinition
+	queries   []*handlerDefinition
+	updates   []*handlerDefinition
 
 	mu        sync.Mutex
 	instances []any
@@ -396,7 +411,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	// Tasks go on after ctx ends, for the grace time.
 	work, giveUp := context.WithCancel(context.WithoutCancel(ctx))
 	defer giveUp()
-	workflows := newWorkflowRunner(w.workflows, w.log)
+	workflows := newWorkflowRunner(w.workflows, w.log).handlers(w.queries, w.updates)
 	workflows.checkpoint = func(progress *kernel.RunActivationResult) {
 		data, err := proto.Marshal(progress)
 		if err == nil {

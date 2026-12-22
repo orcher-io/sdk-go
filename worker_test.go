@@ -16,10 +16,11 @@ import (
 )
 
 func TestAWorkerSaysAllThatIsWrong(t *testing.T) {
+	elsewhere := Task[empty, empty]("elsewhere", nil)
 	run := func(TaskContext, empty) (empty, error) { return empty{}, nil }
 	first, second := Task("twice", run), Task("twice", run)
 	_, err := NewWorkerBuilder().MaxConcurrentTasks(0).
-		Tasks(first, first, second, Task("", run), Task[empty, empty]("no-function", nil)).
+		Tasks(first, first, second, Task("", run), elsewhere).
 		Build(t.Context())
 	if err == nil {
 		t.Fatal("it was built")
@@ -29,7 +30,7 @@ func TestAWorkerSaysAllThatIsWrong(t *testing.T) {
 		"needs a TaskQueue",
 		`task "twice" is defined twice, at `,
 		"has no name",
-		`task "no-function", defined at `,
+		`task "elsewhere", defined at `,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("no %q in:\n%v", want, err)

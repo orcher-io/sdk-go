@@ -39,6 +39,12 @@ func (c *WorkflowContext) Namespace() string { return c.run.ref.GetNamespace() }
 // Attempt is which attempt of the workflow this is, from 1.
 func (c *WorkflowContext) Attempt() int { return int(max(c.run.started.GetAttempt(), 1)) }
 
+// IsReplaying says whether the code is repeating what an earlier activation of
+// the run already did. It is for not logging or counting twice. An effect must
+// not depend on it: that belongs in a task or in Execute, which run once
+// however often the code is replayed.
+func (c *WorkflowContext) IsReplaying() bool { return !c.run.novel }
+
 // IsCancelRequested says whether the workflow has learned that it was asked
 // to cancel: a wait returned ErrWorkflowCanceled.
 func (c *WorkflowContext) IsCancelRequested() bool { return c.run.cancelDelivered }
@@ -250,6 +256,31 @@ func (c *WorkflowContext) Execute[O any](stepName string, f func() (O, error)) (
 	if stepName == "" {
 		return zero, errors.New("orcher: Execute needs a step name")
 	}
+	how := r.recordValue(stepName, nil, func() ([]byte, error) {
+		value, err := f()
+		if err != nil {
+			return nil, err
+		}
+		data, err := encode(value)
+		if err != nil {
+			err = fmt.Errorf("the value cannot be recorded: %w", err)
+		}
+		return data, err
+	})
+	if failure := how.GetFailure(); failure != nil {
+		return zero, &StepFailedError{StepName: stepName, Reason: failure.GetMessage(), ErrorType: failure.GetErrorType()}
+	}
+	value, err := decode[O](how.GetValue().GetData())
+	if err != nil {
+		return zero, named("the value of step", stepName, err)
+	}
+	return value, nil
+}
+
+// recordValue runs f, records what it returned and returns that, or returns
+// what history recorded and does not run f. The engine is to do also, if it
+// is set, once: when the value is recorded.
+func (r *run) recordValue(stepName string, also *kernel.Command, f func() ([]byte, error)) *kernel.Outcome {
 	var how *kernel.Outcome
 	call := r.issue(stepValue, stepName, func(satisfied bool) *kernel.Command {
 		if how == nil {
@@ -261,40 +292,30 @@ func (c *WorkflowContext) Execute[O any](stepName string, f func() (O, error)) (
 		}
 		return &kernel.Command{What: &kernel.Command_RecordValue{RecordValue: record}}
 	})
-	if recorded := r.outcomes[call.id]; recorded != nil {
+	if recorded := r.outcomes[call.key()]; recorded != nil {
 		how = recorded.outcome
+		return how
+	}
+	if r.verify {
+		// A release check runs nothing its history does not hold.
+		r.park(func() bool { return false })
+	}
+	since := r.busySince.Swap(0)
+	data, err := f()
+	r.busySince.Store(max(since, time.Now().UnixNano()))
+	how = &kernel.Outcome{Attempts: 1}
+	if err == nil {
+		how.End = kernel.End_END_COMPLETED
+		how.Result = &kernel.Outcome_Value{Value: payloadOf(data)}
 	} else {
-		if r.verify {
-			// A release check runs nothing its history does not hold.
-			r.park(func() bool { return false })
-		}
-		since := r.busySince.Swap(0)
-		value, err := f()
-		r.busySince.Store(max(since, time.Now().UnixNano()))
-		how = &kernel.Outcome{Attempts: 1}
-		var data []byte
-		if err == nil {
-			if data, err = encode(value); err != nil {
-				err = fmt.Errorf("the value cannot be recorded: %w", err)
-			}
-		}
-		if err == nil {
-			how.End = kernel.End_END_COMPLETED
-			how.Result = &kernel.Outcome_Value{Value: payloadOf(data)}
-		} else {
-			how.End = kernel.End_END_FAILED
-			how.Result = &kernel.Outcome_Failure{Failure: failureOf(err)}
-		}
+		how.End = kernel.End_END_FAILED
+		how.Result = &kernel.Outcome_Failure{Failure: failureOf(err)}
+	}
+	call.also = also
+	if also == nil {
 		r.checkpoint()
 	}
-	if failure := how.GetFailure(); failure != nil {
-		return zero, &StepFailedError{StepName: stepName, Reason: failure.GetMessage(), ErrorType: failure.GetErrorType()}
-	}
-	value, err := decode[O](how.GetValue().GetData())
-	if err != nil {
-		return zero, named("the value of step", stepName, err)
-	}
-	return value, nil
+	return how
 }
 
 // Future is the result of a function started with WorkflowContext.Go.
@@ -339,8 +360,11 @@ func (f *Future[T]) Get() (T, error) {
 // SetState keeps a value under key for the rest of the run. It is rebuilt by
 // replay, so it costs no call to the engine.
 func (c *WorkflowContext) SetState(key string, value any) error {
-	if err := c.run.usable(); err != nil {
+	if err := c.run.onTurn(); err != nil {
 		return err
+	}
+	if c.run.current.handler == "query" {
+		return errors.New("orcher: a query cannot change the workflow's state; an update can")
 	}
 	data, err := encode(value)
 	if err != nil {
@@ -352,7 +376,7 @@ func (c *WorkflowContext) SetState(key string, value any) error {
 
 // GetState is the value SetState kept under key, and whether there is one.
 func (c *WorkflowContext) GetState[T any](key string) (value T, found bool, err error) {
-	if err := c.run.usable(); err != nil {
+	if err := c.run.onTurn(); err != nil {
 		return value, false, err
 	}
 	data, found := c.run.state[key]
@@ -376,4 +400,12 @@ type WorkflowTime struct{ run *run }
 func (t *WorkflowTime) Now() time.Time { return t.run.now }
 
 // Random gives random values that a replay repeats.
-func (c *WorkflowContext) Random() *WorkflowRandom { return c.run.random }
+func (c *WorkflowContext) Random() *WorkflowRandom {
+	if current := c.run.current; current != nil && current.handler == "query" {
+		// A replay does not run the query, so it must not take values that
+		// the workflow would have had.
+		values := *c.run.random
+		return &values
+	}
+	return c.run.random
+}

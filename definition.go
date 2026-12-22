@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// definitions is every workflow and task the program defines. A definition
+// definitions is every workflow, task, query and update the program defines. A definition
 // registers itself when it is made, which for a package's variables is before
 // main runs, and a worker runs all of them unless it is given a list.
 var definitions registry
@@ -17,6 +17,8 @@ type registry struct {
 	mu        sync.Mutex
 	workflows []*workflowDefinition
 	tasks     []*taskDefinition
+	queries   []*handlerDefinition
+	updates   []*handlerDefinition
 }
 
 func (r *registry) addWorkflow(d *workflowDefinition) {
@@ -35,6 +37,18 @@ func (r *registry) all() ([]*workflowDefinition, []*taskDefinition) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]*workflowDefinition(nil), r.workflows...), append([]*taskDefinition(nil), r.tasks...)
+}
+
+func (r *registry) addHandler(list *[]*handlerDefinition, d *handlerDefinition) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	*list = append(*list, d)
+}
+
+func (r *registry) handlers() (queries, updates []*handlerDefinition) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append(queries, r.queries...), append(updates, r.updates...)
 }
 
 // workflowDefinition is a workflow without its types.
@@ -90,6 +104,9 @@ type WorkflowDef[I, O any] struct{ definition *workflowDefinition }
 // do the same each time: anything that reads or changes the outside world
 // belongs in a task or in WorkflowContext.Execute, and time, random values
 // and concurrency come from the context.
+//
+// With a nil function the workflow is one that another program runs, in Go or
+// not, which this one starts or has as a child.
 func Workflow[I, O any](name string, f func(*WorkflowContext, I) (O, error)) *WorkflowDef[I, O] {
 	d := &workflowDefinition{name: name, site: callSite()}
 	if f != nil {
@@ -137,6 +154,8 @@ type TaskDef[I, O any] struct{ definition *taskDefinition }
 //
 // A task that fails is retried as its retry policy says, so it may run more
 // than once.
+//
+// With a nil function the task is one that another program runs, in Go or not.
 func Task[I, O any](name string, f func(TaskContext, I) (O, error)) *TaskDef[I, O] {
 	d := &taskDefinition{name: name, site: callSite()}
 	if f != nil {

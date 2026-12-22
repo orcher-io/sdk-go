@@ -17,13 +17,18 @@ const stuckAfter = 10 * time.Second
 // workflowRunner runs workflow activations.
 type workflowRunner struct {
 	workflows map[string]*workflowDefinition
-	log       *slog.Logger
+	// queryHandlers and updateHandlers answer those of every workflow.
+	queryHandlers, updateHandlers map[string]*handlerDefinition
+	log                           *slog.Logger
 	// checkpoint hands over an activation's progress; nil keeps it.
 	checkpoint func(*kernel.RunActivationResult)
 	stuckAfter time.Duration
 	// stepID names steps. It is sdk-core's rule except in the test that
 	// replays runs recorded before that rule existed.
 	stepID func(kind stepKind, sequence uint64, name string) string
+	// childID is the workflow id of a child the code does not name, by the
+	// same rule.
+	childID func(r *run, sequence uint64) string
 	// anyScheme runs those recorded runs, which have no lineage or seed.
 	anyScheme bool
 
@@ -38,10 +43,25 @@ func newWorkflowRunner(workflows []*workflowDefinition, log *slog.Logger) *workf
 		log:        log,
 		stuckAfter: stuckAfter,
 		stepID:     kernelStepID,
+		childID:    kernelChildID,
 		held:       make(map[string]*run),
 	}
 	for _, d := range workflows {
 		w.workflows[d.name] = d
+	}
+	return w
+}
+
+// handlers has the runner answer the queries and updates given, for every
+// workflow.
+func (w *workflowRunner) handlers(queries, updates []*handlerDefinition) *workflowRunner {
+	w.queryHandlers = make(map[string]*handlerDefinition, len(queries))
+	for _, d := range queries {
+		w.queryHandlers[d.name] = d
+	}
+	w.updateHandlers = make(map[string]*handlerDefinition, len(updates))
+	for _, d := range updates {
+		w.updateHandlers[d.name] = d
 	}
 	return w
 }
@@ -95,6 +115,7 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 			}
 		}()
 		r.advance()
+		r.answerAsked(a.GetQueries())
 		returned = true
 	}()
 	if stuck := w.watch(r, done); stuck {
@@ -110,8 +131,11 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 		return (&protocolError{message: message}).answer(a)
 	}
 
+	// The engine records an update where it gets the answer, which is not
+	// where the code has got to: a run that answers one is replayed next.
+	replayNext := len(r.updates) > 0
 	result := r.answer(a)
-	if a.GetHold() && !r.ended {
+	if a.GetHold() && !r.ended && !replayNext {
 		w.keep(r)
 	} else {
 		r.drop()
@@ -149,6 +173,9 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 	}
 	held := w.take(ref.GetRunId())
 	if a.GetContinues() {
+		if held != nil {
+			held.novel = true
+		}
 		if held == nil || held.loaded != a.GetResumesAfter() {
 			return held, &protocolError{
 				kind:    kernel.ProtocolErrorKind_PROTOCOL_ERROR_KIND_RUN_NOT_HELD,
@@ -167,9 +194,10 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 	}
 	var started *kernel.RunStarted
 	var at time.Time
+	var replaying bool
 	for _, resolution := range a.GetResolutions() {
 		if started = resolution.GetStarted(); started != nil {
-			at = resolution.GetAt().AsTime()
+			at, replaying = resolution.GetAt().AsTime(), resolution.GetReplaying()
 			break
 		}
 	}
@@ -199,7 +227,12 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 		now:      at,
 		state:    make(map[string][]byte),
 		outcomes: make(map[string]*outcome),
-		waiting:  make(map[string]*call),
+		waiting:  make(map[string][]*call),
+		named:    make(map[string]bool),
+		events:   make(map[string][]*event),
+		children: make(map[string]string),
+		answers:  make(map[string]bool),
+		novel:    !replaying,
 	}
 	ctx := &WorkflowContext{r}
 	r.start(func() {
