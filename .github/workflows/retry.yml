@@ -1,0 +1,70 @@
+name: Retry
+
+# Re-runs jobs of CI and Soak that GitHub cancelled because no runner took
+# them, as happens when it is short of arm64 Macs: every hour, until they run
+# or are three days old. A job that failed, or that someone cancelled, is left
+# as it is.
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: retry
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run jobs that found no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          since=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          # CI only for commits that are still current. Re-running an older one
+          # would cancel the run of the commit that replaced it.
+          current=$({
+            gh api "repos/$REPO/commits/main" --jq .sha
+            gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[].head.sha'
+          } | jq -Rn '[inputs]')
+          for workflow in ci soak; do
+            runs=$(gh api "repos/$REPO/actions/workflows/$workflow.yml/runs?created=>=$since&per_page=100" \
+              | jq -r --arg workflow "$workflow" --argjson current "$current" '
+                  .workflow_runs
+                  | map(select($workflow == "soak" or (.head_sha | IN($current[]))))
+                  | group_by([.event, .head_repository.full_name, .head_branch])[] | max_by(.created_at)
+                  | select(.status == "completed" and .conclusion != "success") | .id')
+            for run in $runs; do
+              jobs=$(gh api "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100" \
+                --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.conclusion)"')
+              failed=0 starved=()
+              while read -r job conclusion; do
+                [[ -n $job ]] || continue
+                if [[ $conclusion == cancelled ]] && gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' \
+                  | grep "not acquired by Runner" >/dev/null; then
+                  starved+=("$job")
+                else
+                  failed=$((failed + 1))
+                fi
+              done <<<"$jobs"
+              ((${#starved[@]})) || continue
+              if ((failed == 0)); then
+                echo "Re-running ${#starved[@]} jobs of $workflow run $run"
+                gh api -X POST "repos/$REPO/actions/runs/$run/rerun-failed-jobs" \
+                  || echo "::warning::could not re-run $workflow run $run"
+              else
+                # Something else failed and stays as it is. GitHub re-runs one
+                # job at a time then, so the next one has to wait an hour.
+                echo "Re-running job ${starved[0]} of $workflow run $run"
+                gh api -X POST "repos/$REPO/actions/jobs/${starved[0]}/rerun" \
+                  || echo "::warning::could not re-run job ${starved[0]}"
+              fi
+            done
+          done
