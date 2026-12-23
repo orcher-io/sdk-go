@@ -33,8 +33,9 @@ Write ordinary functions; ORCHER journals each step and resumes interrupted runs
 
 ### <img height="16" src="https://octicons-col.vercel.app/download/38BDF0"> Install
 
-> [!IMPORTANT]
-> There is no release yet.
+```bash
+go get github.com/orcher-io/sdk-go
+```
 
 You need Go 1.27 or later and an ORCHER engine to run workflows against. The
 SDK runs on the same Rust core as the other ORCHER SDKs. Go loads it at run
