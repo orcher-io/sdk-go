@@ -38,7 +38,7 @@ jobs:
         run: go mod tidy -diff
       - name: Every platform compiles without cgo
         run: |
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             echo "$target"
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go vet ./...
           done
@@ -69,7 +69,7 @@ jobs:
       - run: go test -v ./...
       - run: go test -v -run TestUnderLoad ./internal/core -args -soak 60s
 
-  # Alpine needs its loader named at build time, and no C compiler.
+  # Alpine needs its loader and its library named at build time, and no C compiler.
   alpine:
     strategy:
       fail-fast: false
@@ -104,5 +104,5 @@ jobs:
             -e ORCHER_TEST_LIBRARY="/src/internal/core/testlib/target/$TARGET/release/liborcher_core.so" \
             golang:1.27-alpine \
             sh -c 'flags="-I /lib/ld-musl-${{ matrix.arch }}.so.1" &&
-              go test -v -ldflags "$flags" ./... &&
-              go test -v -ldflags "$flags" -run TestUnderLoad ./internal/core -args -soak 60s'
+              go test -v -tags orcher_musl -ldflags "$flags" ./... &&
+              go test -v -tags orcher_musl -ldflags "$flags" -run TestUnderLoad ./internal/core -args -soak 60s'

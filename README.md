@@ -33,10 +33,9 @@ Write ordinary functions; ORCHER journals each step and resumes interrupted runs
 
 ### <img height="16" src="https://octicons-col.vercel.app/download/38BDF0"> Install
 
-> [!IMPORTANT]
-> There is no release yet. Until the first one, the SDK has no core library
-> built in: build it from [sdk-core](https://github.com/orcher-io/sdk-core)
-> and set `ORCHER_CORE_LIBRARY` to its path.
+```bash
+go get github.com/orcher-io/sdk-go
+```
 
 You need Go 1.27 or later and an ORCHER engine to run workflows against. The
 SDK runs on the same Rust core as the other ORCHER SDKs. Go loads it at run
@@ -45,7 +44,11 @@ usual.
 
 The program needs an image with a C library, such as `debian` or
 `distroless/base`; `scratch` and `distroless/static` have none. For Alpine,
-build with `-ldflags '-I /lib/ld-musl-x86_64.so.1'` (`aarch64` on arm64).
+build with `-tags orcher_musl -ldflags '-I /lib/ld-musl-x86_64.so.1'`
+(`aarch64` on arm64).
+
+The core library is part of the program, and nothing is downloaded when it
+runs. Set `ORCHER_CORE_LIBRARY` to the path of another one to use that instead.
 
 <br />
 
@@ -495,7 +498,7 @@ More tests need parts of the platform, and are skipped without them:
 | Test | Needs |
 | --- | --- |
 | `TestRecordedRuns` replays the runs sdk-core recorded | `ORCHER_VERIFY`: sdk-core's `orcher-verify` program |
-| Those named `…OnAnEngine` run a worker and a client | `ORCHER_TEST_SERVER`: an engine's URL, and `ORCHER_CORE_LIBRARY`: the core library |
+| Those named `…OnAnEngine` run a worker and a client | `ORCHER_TEST_SERVER`: an engine's URL |
 
 [`contract`](contract) runs the scenarios that every Orcher SDK shares against
 an engine.

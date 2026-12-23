@@ -39,7 +39,7 @@ Then create the namespace the suite runs in, install orcher-verify, and run:
 orcher namespace create contract
 cargo install --locked --git https://github.com/orcher-io/sdk-core \
   --rev "$(cat contract/orcher-verify.rev)" orcher-verify
-ORCHER_CORE_LIBRARY=/path/to/liborcher_core.so go run ./contract
+go run ./contract
 ```
 
 The namespace is not `default` on purpose: a child workflow created in the wrong
