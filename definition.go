@@ -1,6 +1,7 @@
 package orcher
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
@@ -58,6 +59,8 @@ func (r *registry) handlers() (queries, updates []*handlerDefinition) {
 	defer r.mu.Unlock()
 	return append(queries, r.queries...), append(updates, r.updates...)
 }
+
+var errNoFunction = errors.New("it has no function here: another program runs it")
 
 // workflowDefinition is a workflow without its types.
 type workflowDefinition struct {

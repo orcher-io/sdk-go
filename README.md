@@ -9,6 +9,25 @@ The SDK runs on the same Rust core as the other ORCHER SDKs. The core is a
 shared library that Go loads at run time, without cgo, so building needs no C
 compiler and cross-compiling works as usual. It needs Go 1.27 or later.
 
+## Testing workflows
+
+Package `orchertest` runs workflows in memory, without an engine. Tasks are
+given their answers, and the clock moves on by itself:
+
+```go
+func TestConfirmOrder(t *testing.T) {
+	env := orchertest.NewTestWorkflowEnvironment()
+	env.MockTask(SendConfirmation).Returns("sent")
+
+	receipt, err := env.ExecuteWorkflow(ConfirmOrder, Order{ID: "1"})
+	if err != nil || receipt != "sent" {
+		t.Errorf("got %q, %v", receipt, err)
+	}
+}
+```
+
+It also tests a task (`RunTask`) or an actor (`NewTestActor`) on its own.
+
 ## Development
 
 The tests load a small library built from `internal/core/testlib`, which needs
