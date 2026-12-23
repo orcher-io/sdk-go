@@ -1,0 +1,8 @@
+linux_amd64 x86_64-unknown-linux-gnu liborcher_core.so
+linux_arm64 aarch64-unknown-linux-gnu liborcher_core.so
+linux_musl_amd64 x86_64-unknown-linux-musl liborcher_core.so
+linux_musl_arm64 aarch64-unknown-linux-musl liborcher_core.so
+darwin_amd64 x86_64-apple-darwin liborcher_core.dylib
+darwin_arm64 aarch64-apple-darwin liborcher_core.dylib
+windows_amd64 x86_64-pc-windows-msvc orcher_core.dll
+windows_arm64 aarch64-pc-windows-msvc orcher_core.dll

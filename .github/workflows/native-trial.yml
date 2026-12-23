@@ -1,0 +1,69 @@
+name: Native trial
+# Temporary: runs the SDK on the libraries of a pull request in sdk-core.
+on:
+  push:
+    branches: [orcher/prebuilt-library]
+permissions:
+  contents: read
+  actions: read
+env:
+  RUN: "51252583513"
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: orcher-io/sdk-core
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+          pattern: orcher_core-*
+          merge-multiple: true
+          path: archives
+      - name: Make the modules
+        run: |
+          cd archives
+          for t in x86_64-apple-darwin aarch64-apple-darwin; do
+            n=orcher_core-$t
+            [[ -e $n.tar.gz ]] && continue
+            mkdir $n; echo none >$n/liborcher_core.dylib; tar czf $n.tar.gz $n; sha256sum $n.tar.gz >$n.tar.gz.sha256
+          done
+          cd ..
+          .github/native-trial/scripts/update.sh v0.0.0-trial archives
+          while read -r p _; do
+            m=github.com/orcher-io/sdk-go-native/$p
+            go mod edit -require=$m@v0.0.0 -replace=$m=./.github/native-trial/$p
+            ls -la .github/native-trial/$p/library.gz
+          done < <(tr -d '\r' <.github/native-trial/scripts/platforms.txt)
+          go mod tidy
+      - run: go test -v -run 'Library|TestAClient|Explained' . ./internal/prebuilt
+      - name: The program runs on its own
+        run: |
+          go build -o quickstart.exe ./examples/quickstart
+          ls -la quickstart.exe
+          ORCHER_SERVER_URL=http://127.0.0.1:1 ./quickstart.exe 2>&1 | tee out.txt || true
+          ! grep -i "core library" out.txt
+      - name: Alpine
+        if: runner.os == 'Linux'
+        run: |
+          arch=$(uname -m)
+          CGO_ENABLED=0 go build -o plain ./examples/quickstart
+          CGO_ENABLED=0 go build -ldflags "-I /lib/ld-musl-$arch.so.1" -o untagged ./examples/quickstart
+          docker run --rm -v "$PWD:/src" -w /src -e CGO_ENABLED=0 golang:1.27-alpine sh -c "
+            go test -v -tags orcher_musl -ldflags '-I /lib/ld-musl-$arch.so.1' -run 'Library' . ./internal/prebuilt"
+          docker run --rm -v "$PWD:/src" -w /src -e ORCHER_SERVER_URL=http://127.0.0.1:1 alpine ./untagged 2>&1 | tee alpine.txt || true
+          grep -- "-tags orcher_musl" alpine.txt

@@ -16,7 +16,9 @@ const coreLibraryVariable = "ORCHER_CORE_LIBRARY"
 
 // coreLibrary is the shared Rust core, loaded once for the whole process when
 // the first worker or client needs it.
-var coreLibrary = sync.OnceValues(func() (*core.API, error) {
+var coreLibrary = sync.OnceValues(loadCoreLibrary)
+
+func loadCoreLibrary() (*core.API, error) {
 	if path := os.Getenv(coreLibraryVariable); path != "" {
 		image, err := os.ReadFile(path)
 		if err != nil {
@@ -36,4 +38,4 @@ var coreLibrary = sync.OnceValues(func() (*core.API, error) {
 		return nil, prebuilt.Explain(err)
 	}
 	return api, nil
-})
+}
