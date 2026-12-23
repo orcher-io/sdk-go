@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.1.0 (2026-12-23)
+
+
+### Features
+
+* actors, sessions and streams ([423a8f8](https://github.com/orcher-io/sdk-go/commit/423a8f816f2b2275591b9f4b4cd1c9803fc9a152))
+* build the core library into the program ([#12](https://github.com/orcher-io/sdk-go/issues/12)) ([419c29e](https://github.com/orcher-io/sdk-go/commit/419c29ed5e52578badf9923121555c765c417207))
+* client, tasks and workflows ([46cfbf1](https://github.com/orcher-io/sdk-go/commit/46cfbf1dd7a4815cb00b52bb4b0b649877339e0c))
+* events, child workflows, queries, updates, patches and restarts ([f07e405](https://github.com/orcher-io/sdk-go/commit/f07e405e5751814c6be60580509bddd384b7d121))
+* load the core library without cgo ([3c1eb55](https://github.com/orcher-io/sdk-go/commit/3c1eb55155ce10fac91c1c9c38ae102d29237e25))
+* plugins, interceptors, encryption and compression ([dccbd2a](https://github.com/orcher-io/sdk-go/commit/dccbd2aad5fcd6af45308fd449e0674c2954eadb))
+* speak the core library's finished C interface ([41126cf](https://github.com/orcher-io/sdk-go/commit/41126cfe5202820475132015172897271733b5aa))
+* test workflows, tasks and actors in memory ([76e8258](https://github.com/orcher-io/sdk-go/commit/76e8258ebe9c229c5439c9077b9382f37a5da683))
+
+
+### Documentation
+
+* README, package documentation and examples ([f9a3a77](https://github.com/orcher-io/sdk-go/commit/f9a3a7749819eccb6880d363524f90c6eed404ed))
