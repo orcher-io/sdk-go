@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/orcher-io/sdk-go/internal/core"
 	"github.com/orcher-io/sdk-go/internal/proto/client"
@@ -83,12 +84,22 @@ func orDefault(value, byDefault string) string {
 	return value
 }
 
+// timeLeft is how long the core library may take over a call, nil when ctx has
+// no deadline. It is a second more than ctx has left: ctx ends the call by
+// itself, and were both to end it at once, the call would at times fail with the
+// library's error in place of context.DeadlineExceeded.
+func timeLeft(ctx context.Context) *durationpb.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	return durationpb.New(max(time.Until(deadline), 0) + time.Second)
+}
+
 // call makes a client call and returns its answer.
 func (c *Client) call(ctx context.Context, workflowID string, call *client.ClientCall) (*client.ClientAnswer, error) {
 	defer runtime.KeepAlive(c)
-	if deadline, ok := ctx.Deadline(); ok {
-		call.Timeout = optionalDuration(max(time.Until(deadline), time.Millisecond))
-	}
+	call.Timeout = timeLeft(ctx)
 	data, err := proto.Marshal(call)
 	if err != nil {
 		return nil, err
@@ -213,10 +224,7 @@ func (h *WorkflowHandle[O]) ref() *client.WorkflowRef {
 // ctx allows. A workflow that ended without a result returns a WorkflowError.
 func (h *WorkflowHandle[O]) Result(ctx context.Context) (O, error) {
 	var zero O
-	wait := &client.WaitForResult{Workflow: h.ref()}
-	if deadline, ok := ctx.Deadline(); ok {
-		wait.Wait = optionalDuration(max(time.Until(deadline), time.Millisecond))
-	}
+	wait := &client.WaitForResult{Workflow: h.ref(), Wait: timeLeft(ctx)}
 	answer, err := h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_WaitForResult{WaitForResult: wait}})
 	if err != nil {
 		return zero, err
