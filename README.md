@@ -286,6 +286,38 @@ take the place of the task's own.
 </details>
 
 <details>
+<summary><b>Sagas</b>: undo what was done when a later step fails</summary>
+
+<br />
+
+A step that succeeds leaves its compensation. When a later one fails, the
+compensations run in reverse order:
+
+```go
+var BookTrip = orcher.Workflow("book-trip",
+	func(ctx *orcher.WorkflowContext, trip Trip) (string, error) {
+		var saga orcher.Saga
+		hotel, err := saga.AddStep(ctx.ExecuteTask(BookHotel, trip.Hotel).Get).
+			WithCompensation(func() (bool, error) { return ctx.ExecuteTask(CancelHotel, trip.Hotel).Get() }).
+			Execute()
+		if err != nil {
+			return "", err
+		}
+		flight, err := saga.AddStep(ctx.ExecuteTask(BookFlight, trip.Flight).Get).Execute()
+		if err != nil {
+			return "", err // the hotel is cancelled by now
+		}
+		saga.Commit()
+		return hotel + " and " + flight, nil
+	})
+```
+
+A compensation is a function of its own, so that its task starts only when it is
+needed.
+
+</details>
+
+<details>
 <summary><b>Tasks with dependencies</b>: give a task a database or an API client</summary>
 
 <br />
@@ -464,6 +496,9 @@ More tests need parts of the platform, and are skipped without them:
 | --- | --- |
 | `TestRecordedRuns` replays the runs sdk-core recorded | `ORCHER_VERIFY`: sdk-core's `orcher-verify` program |
 | Those named `…OnAnEngine` run a worker and a client | `ORCHER_TEST_SERVER`: an engine's URL, and `ORCHER_CORE_LIBRARY`: the core library |
+
+[`contract`](contract) runs the scenarios that every Orcher SDK shares against
+an engine.
 
 `scripts/protos.sh` generates `internal/proto` from a checkout of the protos
 repository.

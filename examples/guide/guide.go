@@ -143,6 +143,34 @@ func ask(ctx context.Context, client *orcher.Client) error {
 	return err
 }
 
+type Trip struct{ Hotel, Flight string }
+
+var BookHotel = orcher.Task("book-hotel",
+	func(ctx orcher.TaskContext, hotel string) (string, error) { return "hotel-" + hotel, nil })
+
+var CancelHotel = orcher.Task("cancel-hotel",
+	func(ctx orcher.TaskContext, hotel string) (bool, error) { return true, nil })
+
+var BookFlight = orcher.Task("book-flight",
+	func(ctx orcher.TaskContext, flight string) (string, error) { return "flight-" + flight, nil })
+
+var BookTrip = orcher.Workflow("book-trip",
+	func(ctx *orcher.WorkflowContext, trip Trip) (string, error) {
+		var saga orcher.Saga
+		hotel, err := saga.AddStep(ctx.ExecuteTask(BookHotel, trip.Hotel).Get).
+			WithCompensation(func() (bool, error) { return ctx.ExecuteTask(CancelHotel, trip.Hotel).Get() }).
+			Execute()
+		if err != nil {
+			return "", err
+		}
+		flight, err := saga.AddStep(ctx.ExecuteTask(BookFlight, trip.Flight).Get).Execute()
+		if err != nil {
+			return "", err // the hotel is cancelled by now
+		}
+		saga.Commit()
+		return hotel + " and " + flight, nil
+	})
+
 type Payments struct{ APIKey string }
 
 func (p *Payments) Refund(ctx orcher.TaskContext, chargeID string) (string, error) {
