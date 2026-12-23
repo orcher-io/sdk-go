@@ -1,0 +1,73 @@
+name: Release
+
+# Every push to main is read as Conventional Commits. release-please keeps a
+# pull request open with the next version and its changelog; merging it tags
+# the release. A tag is all a Go module needs to be published. The first
+# version is 0.1.0. Before 1.0, features and fixes bump the patch and a
+# breaking change bumps the minor.
+#
+# release-please also writes the version into worker.go, where the SDK reads
+# the one it reports to the engine (see release-please-config.json).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A release is never cancelled halfway.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      released: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # Installs the release as its users do. This also makes Go's module proxy and
+  # pkg.go.dev take it in.
+  install:
+    needs: release-please
+    if: needs.release-please.outputs.released == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          path: release
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: release/go.mod
+          cache: false
+      - name: Build and start the quick start in a new project
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir app && cp release/examples/quickstart/main.go app/ && cd app
+          go mod init example.com/app
+          go get "github.com/orcher-io/sdk-go@$TAG"
+          go build -o app.exe .
+          # No engine runs here: the library has loaded when the program says
+          # that it cannot connect.
+          ORCHER_SERVER_URL=http://127.0.0.1:1 ./app.exe 2>&1 | tee out.txt || true
+          grep UNAVAILABLE out.txt

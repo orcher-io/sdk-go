@@ -22,8 +22,8 @@ import (
 
 const (
 	sdkName = "go"
-	// sdkVersion is set by the release.
-	sdkVersion = "0.0.0"
+	// sdkVersion is set by release-please.
+	sdkVersion = "0.0.0" // x-release-please-version
 
 	// protocolVersion is what this SDK's workflow code can do: handle a
 	// request to cancel, and mark a failure non-retryable only when the code
