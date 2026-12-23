@@ -12,7 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15-intel, run: "51292098010" }
           - { os: macos-15, run: "51252582775" }
     runs-on: ${{ matrix.os }}
     defaults:
