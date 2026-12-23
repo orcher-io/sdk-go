@@ -310,7 +310,7 @@ func onAnEngine(t *testing.T, server string, live int) {
 		})
 		t.Run("children", func(t *testing.T) {
 			t.Parallel()
-			check(t, limited, client, engineParent, empty{}, options, "42 it is negative; Child workflow was cancelled; true")
+			check(t, limited, client, engineParent, empty{}, options, "42 it is negative; it was cancelled; true")
 		})
 		t.Run("a restart", func(t *testing.T) {
 			t.Parallel()
