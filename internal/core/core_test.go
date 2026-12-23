@@ -186,6 +186,17 @@ func TestWaitingCallsRunTogether(t *testing.T) {
 	}
 }
 
+// growStack leaves the goroutine's stack with 32 KB to spare. Windows writes a
+// fault's registers to that stack, which are over 8 KB on a processor with AMX,
+// and Go keeps only 4 KB for them and stops the process when that is not enough:
+// https://go.dev/issue/81238.
+//
+//go:noinline
+func growStack() {
+	var room [32 << 10]byte
+	runtime.KeepAlive(&room)
+}
+
 // Garbage collection and recovered faults go on while calls do. Run it longer
 // with -soak.
 func TestUnderLoad(t *testing.T) {
@@ -209,6 +220,7 @@ func TestUnderLoad(t *testing.T) {
 						t.Error("a nil dereference was not caught")
 					}
 				}()
+				growStack()
 				var p *int
 				*p = 1
 			}()
