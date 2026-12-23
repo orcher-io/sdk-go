@@ -7,13 +7,13 @@ permissions:
   contents: read
   actions: read
 env:
-  RUN: "51252583513"
+  RUN: "51252582775"
 jobs:
   trial:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
