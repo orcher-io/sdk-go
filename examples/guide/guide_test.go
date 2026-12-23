@@ -67,6 +67,27 @@ func TestTheRest(t *testing.T) {
 	}
 }
 
+func TestBookTrip(t *testing.T) {
+	env := orchertest.NewTestWorkflowEnvironment()
+	env.MockTask(BookHotel).Returns("hotel-ritz")
+	env.MockTask(BookFlight).Returns("flight-ba-1")
+	trip := Trip{Hotel: "ritz", Flight: "ba-1"}
+	if got, err := env.ExecuteWorkflow(BookTrip, trip); got != "hotel-ritz and flight-ba-1" || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+
+	env = orchertest.NewTestWorkflowEnvironment()
+	env.MockTask(BookHotel).Returns("hotel-ritz")
+	env.MockTask(BookFlight).FailsWith(orcher.NewNonRetryableError("SoldOut", "no seats left"))
+	env.MockTask(CancelHotel).Returns(true)
+	if got, err := env.ExecuteWorkflow(BookTrip, trip); err == nil {
+		t.Errorf("a trip with no flight is booked: %q", got)
+	}
+	if n := env.TaskCallCount(CancelHotel); n != 1 {
+		t.Errorf("the hotel was cancelled %d times", n)
+	}
+}
+
 // TestTheReadmeIsThisCode holds every Go block of the README to this package,
 // which compiles.
 func TestTheReadmeIsThisCode(t *testing.T) {
