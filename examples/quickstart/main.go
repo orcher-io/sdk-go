@@ -101,7 +101,7 @@ func run(ctx context.Context, serverURL string) error {
 	if err != nil {
 		return err
 	}
-	handle, err := client.StartWorkflow(working, ProcessOrder, OrderInput{OrderID: "order-1", Amount: 99.99},
+	handle, err := client.StartWorkflow(ctx, ProcessOrder, OrderInput{OrderID: "order-1", Amount: 99.99},
 		orcher.StartWorkflowOptions{TaskQueue: queue})
 	if err != nil {
 		return err
