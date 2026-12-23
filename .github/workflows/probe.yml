@@ -20,9 +20,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: |
-          go build -o probe.exe ./probe
+          set +e; go build -o probe.exe ./probe
           for i in 1 2 3; do
             ./probe.exe > a.txt 2>&1; echo "RESULT $PROCESSOR_IDENTIFIER plain exit $? $(grep -m1 AMX a.txt) $(grep -m1 'fatal\|survived' a.txt)"
-            ./probe.exe grow > b.txt 2>&1; echo "RESULT grown exit $? $(grep -m1 AMX b.txt) $(grep -m1 'fatal\|survived' b.txt)"
+            ./probe.exe grow > b.txt 2>&1; echo "RESULT $PROCESSOR_IDENTIFIER grown exit $? $(grep -m1 AMX b.txt) $(grep -m1 'fatal\|survived' b.txt)"
           done
           exit 0
