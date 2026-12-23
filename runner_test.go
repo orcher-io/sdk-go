@@ -112,7 +112,7 @@ func (h *history) next(hold bool) []string {
 		}
 		if c.Satisfied {
 			what += " (known)"
-		} else if c.StepId != "" && !slices.Contains(h.recorded, c.StepId) {
+		} else if c.StepId != "" && c.GetAwaitEvent() == nil && !slices.Contains(h.recorded, c.StepId) {
 			h.recorded = append(h.recorded, c.StepId)
 			if value := c.GetRecordValue(); value != nil {
 				h.resolve(c.StepId, &kernel.Resolution{What: &kernel.Resolution_Step{Step: &kernel.StepSettled{Outcome: value.Outcome}}})

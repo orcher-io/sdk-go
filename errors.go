@@ -91,6 +91,8 @@ func failureCode(code kernel.FailureCode, end kernel.End) FailureCode {
 		return FailureCancelled
 	case kernel.End_END_TIMED_OUT:
 		return FailureTimedOut
+	case kernel.End_END_TERMINATED:
+		return FailureTerminated
 	default:
 		return FailureUnspecified
 	}
@@ -111,6 +113,21 @@ type TaskFailedError struct {
 
 func (e *TaskFailedError) Error() string {
 	return fmt.Sprintf("task %q failed after %d attempts: %s", e.TaskType, e.Attempts, e.Reason)
+}
+
+// ChildWorkflowFailedError is what a workflow gets from a child workflow that
+// ended without a result.
+type ChildWorkflowFailedError struct {
+	WorkflowType string
+	WorkflowID   string
+	Reason       string
+	// Code says how it ended, when it did not fail by itself: cancelled,
+	// terminated or timed out.
+	Code FailureCode
+}
+
+func (e *ChildWorkflowFailedError) Error() string {
+	return fmt.Sprintf("child workflow %q (%s) failed: %s", e.WorkflowType, e.WorkflowID, e.Reason)
 }
 
 // StepFailedError is what WorkflowContext.Execute returns when its function

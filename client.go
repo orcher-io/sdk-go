@@ -257,6 +257,56 @@ func (h *WorkflowHandle[O]) Status(ctx context.Context) (WorkflowStatus, error) 
 	return WorkflowStatus(answer.GetStatus()), nil
 }
 
+// SendEvent sends the workflow an event, which it takes with
+// WorkflowContext.WaitForEvent. An event that comes before the workflow waits
+// for it is kept.
+func (h *WorkflowHandle[O]) SendEvent(ctx context.Context, eventName string, value any) error {
+	data, err := encode(value)
+	if err != nil {
+		return named("the event", eventName, err)
+	}
+	_, err = h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_SendEvent{SendEvent: &client.SendEvent{
+		Workflow:  h.ref(),
+		EventName: eventName,
+		Payload:   data,
+	}}})
+	return err
+}
+
+// Query asks the workflow a question and returns the answer.
+func (h *WorkflowHandle[O]) Query[A, R any](ctx context.Context, query *QueryDef[A, R], args A) (R, error) {
+	name := query.definition.name
+	return ask[A, R](ctx, h.client, h.workflowID, "query", name, args, func(data []byte) *client.ClientCall {
+		return &client.ClientCall{Call: &client.ClientCall_Query{Query: &client.Query{Workflow: h.ref(), QueryName: name, Args: data}}}
+	})
+}
+
+// Update asks the workflow to change its state, and returns what its handler
+// returned. It waits until the workflow has made the change.
+func (h *WorkflowHandle[O]) Update[A, R any](ctx context.Context, update *UpdateDef[A, R], args A) (R, error) {
+	name := update.definition.name
+	return ask[A, R](ctx, h.client, h.workflowID, "update", name, args, func(data []byte) *client.ClientCall {
+		return &client.ClientCall{Call: &client.ClientCall_Update{Update: &client.Update{Workflow: h.ref(), UpdateName: name, Args: data}}}
+	})
+}
+
+func ask[A, R any](ctx context.Context, c *Client, workflowID, what, name string, args A, call func([]byte) *client.ClientCall) (R, error) {
+	var zero R
+	data, err := encode(args)
+	if err != nil {
+		return zero, named("the argument of "+what, name, err)
+	}
+	answer, err := c.call(ctx, workflowID, call(data))
+	if err != nil {
+		return zero, err
+	}
+	value, err := decode[R](answer.GetValue())
+	if err != nil {
+		return zero, named("the answer of "+what, name, err)
+	}
+	return value, nil
+}
+
 // CancelOptions says how a workflow is asked to cancel.
 type CancelOptions struct {
 	// CleanupTimeout is how long the workflow may clean up for before the

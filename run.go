@@ -2,7 +2,6 @@ package orcher
 
 import (
 	"errors"
-	"fmt"
 	"iter"
 	"runtime"
 	"slices"
@@ -37,8 +36,8 @@ type run struct {
 	// dropped ends the code: nothing it does from here on is kept.
 	dropped bool
 
-	// outcomes are the outcomes of the run's steps, by step id, including
-	// those the code has not been given yet.
+	// outcomes are the outcomes of the run's steps, by the key of the call,
+	// including those the code has not been given yet.
 	outcomes map[string]*outcome
 	// queue holds the resolutions the code has not been given yet.
 	queue []*kernel.Resolution
@@ -47,10 +46,30 @@ type run struct {
 	given, loaded uint64
 	// recorded is every step the history records.
 	recorded map[string]bool
+	// events are the events the code has been given and has not taken, oldest
+	// first, by name.
+	events map[string][]*event
+	// children is the run id of each child the code has been told started, by
+	// workflow id.
+	children map[string]string
+	// patches is every patch the history records, and answers what Patched
+	// has answered.
+	patches, answers map[string]bool
+	// asked is every update waiting to be answered in this activation.
+	asked []*kernel.UpdateArrived
+	// queries and updates are the answers to what was asked.
+	queries []*kernel.QueryAnswer
+	updates []*kernel.UpdateAnswer
+	// queryHandlers and updateHandlers are those the code registered.
+	queryHandlers, updateHandlers map[string]handler
+	// novel says the code is past what an earlier activation ran.
+	novel bool
 
 	sequence uint64
-	// waiting is every call with no outcome yet, by step id.
-	waiting map[string]*call
+	// waiting is every call with no outcome yet, by key.
+	waiting map[string][]*call
+	// named is every step the code has called for, as recorded names them.
+	named map[string]bool
 	// issued is every call made in this activation, in order.
 	issued []*call
 	// open is every call whose options can still change.
@@ -84,21 +103,39 @@ const (
 	stepTask  stepKind = "task"
 	stepTimer stepKind = "timer"
 	stepValue stepKind = "value"
+	stepAwait stepKind = "await"
+	stepChild stepKind = "child"
 )
+
+// event is an event sent to the run.
+type event struct {
+	sequence uint64
+	at       time.Time
+	payload  []byte
+}
 
 // kernelStepID is the id sdk-core gives the call.
 func kernelStepID(kind stepKind, sequence uint64, _ string) string {
 	return string(kind) + "-" + strconv.FormatUint(sequence, 10)
 }
 
+// kernelChildID is the workflow id sdk-core gives a child with no other.
+func kernelChildID(r *run, sequence uint64) string {
+	return r.started.GetHistoryLineage() + "-child-" + strconv.FormatUint(sequence, 10)
+}
+
 // call is a durable call the code made.
 type call struct {
-	run      *run
+	run *run
+	// id is what the engine names the step by: a child's is its workflow id.
 	id       string
+	kind     stepKind
 	sequence uint64
 	// what is the call as sdk-core takes it: identified only (its kind and
 	// what it called for) when history answers it, whole otherwise.
 	what func(satisfied bool) *kernel.Command
+	// also is what the engine is to do once, with recording a value.
+	also *kernel.Command
 	// outcome is set once the code can have it.
 	outcome *outcome
 	// sent says the engine has been told of the call, or soon will be.
@@ -106,8 +143,11 @@ type call struct {
 	// reached is a call that history records and that the workflow stopped
 	// waiting for when it was cancelled: it is named, and not sent again.
 	reached bool
-	// withdrawn is a call that was never sent, since the workflow learned it
-	// was cancelled where it would have waited for it.
+	// kept is a call that is sent whether or not it is waited for.
+	kept bool
+	// withdrawn is a call that was never sent, since what it was for is
+	// settled: the workflow learned it was cancelled where it would have
+	// waited for it.
 	withdrawn bool
 	// sealed is a call whose options no longer change.
 	sealed bool
@@ -119,6 +159,9 @@ type runDropped struct{}
 // errForeignGoroutine is the error of a context used where it cannot be.
 var errForeignGoroutine = errors.New("orcher: a workflow's context was used from a goroutine the workflow did not start with ctx.Go")
 
+// errInHandler is the error of a step in a query's or an update's handler.
+var errInHandler = errors.New("orcher: a query or update handler only reads and changes the workflow's state, and cannot run steps or wait")
+
 // coroutine is one line of the workflow's code.
 type coroutine struct {
 	resume    func() (struct{}, bool)
@@ -129,6 +172,9 @@ type coroutine struct {
 	// nothing.
 	ready func() bool
 	done  bool
+	// handler is "query" or "update" for the handler of one, which never
+	// waits.
+	handler string
 }
 
 // start adds a coroutine running body. It first runs when its turn comes.
@@ -162,10 +208,21 @@ func goroutineID() uint64 {
 	return n
 }
 
-// usable says whether the code calling is the coroutine whose turn it is.
+// usable says whether the code calling can run steps and wait.
+func (r *run) usable() error {
+	if err := r.onTurn(); err != nil {
+		return err
+	}
+	if r.current.handler != "" {
+		return errInHandler
+	}
+	return nil
+}
+
+// onTurn says whether the code calling is the coroutine whose turn it is.
 // Anything else must not touch the run, and switching from it would crash the
 // program.
-func (r *run) usable() error {
+func (r *run) onTurn() error {
 	if c := r.current; c == nil || c.goroutine != goroutineID() {
 		return errForeignGoroutine
 	}
@@ -242,22 +299,61 @@ func (r *run) takeTurns() {
 // give lets the code have what a resolution says.
 func (r *run) give(resolution *kernel.Resolution) {
 	r.given = resolution.GetSequence()
+	if !resolution.GetReplaying() {
+		r.novel = true
+	}
 	switch what := resolution.GetWhat().(type) {
 	case *kernel.Resolution_Step, *kernel.Resolution_Timer:
-		id := resolution.GetStepId()
-		if c := r.waiting[id]; c != nil {
-			c.outcome = r.outcomes[id]
-			delete(r.waiting, id)
+		r.answerCalls(resolution.GetStepId())
+	case *kernel.Resolution_Child:
+		id := what.Child.GetChildWorkflowId()
+		if run := what.Child.GetChildRunId(); run != "" {
+			r.children[id] = run
 		}
+		r.answerCalls(childKey(id))
+	case *kernel.Resolution_ChildStarted:
+		r.children[what.ChildStarted.GetChildWorkflowId()] = what.ChildStarted.GetChildRunId()
+	case *kernel.Resolution_Event:
+		name := what.Event.GetName()
+		r.events[name] = append(r.events[name], &event{
+			sequence: resolution.GetSequence(),
+			at:       resolution.GetAt().AsTime(),
+			payload:  what.Event.GetPayload().GetData(),
+		})
+	case *kernel.Resolution_Update:
+		if resolution.GetAt() == nil {
+			// History does not hold it: it waits for this activation's
+			// answer.
+			r.asked = append(r.asked, what.Update)
+			return
+		}
+		// It was answered here before. It runs again for what it changed.
+		r.update(what.Update)
 	case *kernel.Resolution_Cancel:
 		// Only the first request is delivered.
 		if !r.cancelAsked {
 			r.cancelAsked = true
 			r.cancelSequence = resolution.GetSequence()
 		}
-	default:
-		_ = what // nothing in this version of the SDK waits for the rest
 	}
+}
+
+func (r *run) answerCalls(key string) {
+	for _, c := range r.waiting[key] {
+		c.outcome = r.outcomes[key]
+	}
+	delete(r.waiting, key)
+}
+
+// childKey is a child's key: its workflow id, which the code may choose, kept
+// apart from the ids of steps.
+func childKey(workflowID string) string { return "child:" + workflowID }
+
+func (c *call) key() string {
+	if c.kind == stepChild {
+		return childKey(c.id)
+	}
+	return c.id
 }
 
 // load takes in what an activation adds to what the run holds.
@@ -267,6 +363,10 @@ func (r *run) load(a *kernel.RunActivation) error {
 	r.recorded = make(map[string]bool, len(a.GetRecordedSteps()))
 	for _, id := range a.GetRecordedSteps() {
 		r.recorded[id] = true
+	}
+	r.patches = make(map[string]bool, len(a.GetRecordedPatches()))
+	for _, id := range a.GetRecordedPatches() {
+		r.patches[id] = true
 	}
 	for _, resolution := range a.GetResolutions() {
 		if resolution.GetWhat() == nil {
@@ -284,41 +384,58 @@ func (r *run) load(a *kernel.RunActivation) error {
 		case *kernel.Resolution_Started:
 			continue
 		case *kernel.Resolution_Step:
-			r.settle(resolution, what.Step.GetOutcome())
+			r.settle(resolution.GetStepId(), resolution, what.Step.GetOutcome())
 		case *kernel.Resolution_Timer:
-			r.settle(resolution, nil)
+			r.settle(resolution.GetStepId(), resolution, nil)
+		case *kernel.Resolution_Child:
+			r.settle(childKey(what.Child.GetChildWorkflowId()), resolution, what.Child.GetOutcome())
 		}
 		r.queue = append(r.queue, resolution)
 	}
 	return nil
 }
 
-func (r *run) settle(resolution *kernel.Resolution, how *kernel.Outcome) {
-	id := resolution.GetStepId()
-	if _, settled := r.outcomes[id]; settled {
+func (r *run) settle(key string, resolution *kernel.Resolution, how *kernel.Outcome) {
+	if _, settled := r.outcomes[key]; settled {
 		return // the first is the one the run observes
 	}
-	r.outcomes[id] = &outcome{sequence: resolution.GetSequence(), at: resolution.GetAt().AsTime(), outcome: how}
+	r.outcomes[key] = &outcome{sequence: resolution.GetSequence(), at: resolution.GetAt().AsTime(), outcome: how}
 }
 
 // issue makes a durable call. It takes its number whether or not history
 // answers it, so the calls after it are named the same on every replay.
 func (r *run) issue(kind stepKind, name string, what func(satisfied bool) *kernel.Command) *call {
-	c := &call{run: r, sequence: r.sequence, id: r.runner.stepID(kind, r.sequence, name), what: what}
+	c := &call{run: r, kind: kind, sequence: r.sequence, what: what}
 	r.sequence++
 	r.issued = append(r.issued, c)
 	r.open = append(r.open, c)
-	if settled := r.outcomes[c.id]; settled != nil && settled.sequence <= r.given {
-		c.outcome = settled
-	} else if kind != stepValue {
-		r.waiting[c.id] = c
+	if kind == stepChild {
+		c.name(r.runner.childID(r, c.sequence))
+	} else {
+		c.name(r.runner.stepID(kind, c.sequence, name))
 	}
 	return c
 }
 
+// name gives the call the id its step is known by, and what came of that step.
+func (c *call) name(id string) {
+	r := c.run
+	if c.id != "" {
+		delete(r.named, c.id)
+		r.waiting[c.key()] = slices.DeleteFunc(r.waiting[c.key()], func(other *call) bool { return other == c })
+	}
+	c.id = id
+	r.named[id] = true
+	if settled := r.outcomes[c.key()]; settled != nil && settled.sequence <= r.given {
+		c.outcome = settled
+	} else if c.kind != stepValue && c.kind != stepAwait {
+		r.waiting[c.key()] = append(r.waiting[c.key()], c)
+	}
+}
+
 // answered says whether history holds the call's outcome, whether or not the
 // code has been given it.
-func (c *call) answered() bool { return c.run.outcomes[c.id] != nil }
+func (c *call) answered() bool { return c.run.outcomes[c.key()] != nil }
 
 // wait waits for the call's outcome. It returns ErrWorkflowCanceled when this
 // is the wait at which the workflow learns that it was asked to cancel: the
@@ -332,31 +449,52 @@ func (c *call) wait() error {
 		if c.withdrawn {
 			return ErrWorkflowCanceled
 		}
-		cancelling := r.cancelAsked && !r.cancelDelivered
-		if c.outcome != nil && (!cancelling || c.outcome.sequence < r.cancelSequence) {
-			if c.outcome.at.After(r.now) {
-				r.now = c.outcome.at
-			}
+		if c.outcome != nil && !r.cancelledBy(c.outcome.sequence) {
+			r.observe(c.outcome.at)
 			return nil
 		}
-		if cancelling {
+		if r.cancelling() {
 			r.cancelDelivered = true
-			if r.recorded[c.id] {
-				c.reached = true
-			} else if !c.sent {
-				c.withdrawn = true
-			}
+			c.abandon()
 			return ErrWorkflowCanceled
 		}
-		r.park(func() bool { return c.outcome != nil || r.cancelAsked && !r.cancelDelivered })
+		r.park(func() bool { return c.outcome != nil || r.cancelling() })
+	}
+}
+
+// cancelling says the run was asked to cancel and its code has not been told.
+func (r *run) cancelling() bool { return r.cancelAsked && !r.cancelDelivered }
+
+// cancelledBy says the code is to be told of a cancellation before what
+// history holds at sequence.
+func (r *run) cancelledBy(sequence uint64) bool {
+	return r.cancelling() && r.cancelSequence < sequence
+}
+
+// observe moves the workflow's clock to when what its code learned happened.
+func (r *run) observe(at time.Time) {
+	if at.After(r.now) {
+		r.now = at
+	}
+}
+
+// abandon stops waiting for the call.
+func (c *call) abandon() {
+	if c.run.recorded[c.id] {
+		c.reached = true
+	} else if !c.sent && !c.kept {
+		c.withdrawn = true
 	}
 }
 
 // commands is every call made in this activation, as sdk-core takes them.
-func (r *run) commands() []*kernel.Command {
+// With ahead they are for a checkpoint, which records values and does nothing
+// else: a value recorded with something for the engine to do is left out, or a
+// crash after it would leave that undone.
+func (r *run) commands(ahead bool) []*kernel.Command {
 	commands := make([]*kernel.Command, 0, len(r.issued)+1)
 	for _, c := range r.issued {
-		if c.withdrawn {
+		if c.withdrawn || ahead && c.also != nil {
 			continue
 		}
 		satisfied := c.answered() || c.reached
@@ -364,8 +502,14 @@ func (r *run) commands() []*kernel.Command {
 		if command == nil {
 			continue
 		}
-		command.Seq, command.StepId, command.Satisfied = c.sequence, c.id, satisfied
+		command.Seq, command.Satisfied = c.sequence, satisfied
+		if c.kind != stepChild {
+			command.StepId = c.id
+		}
 		commands = append(commands, command)
+		if c.also != nil {
+			commands = append(commands, c.also)
+		}
 	}
 	return commands
 }
@@ -382,39 +526,28 @@ func (r *run) checkpoint() {
 	}
 	r.runner.checkpoint(&kernel.RunActivationResult{
 		ActivationId: r.activity,
-		Outcome:      &kernel.RunActivationResult_Commands{Commands: &kernel.Commands{Commands: r.commands()}},
+		Outcome:      &kernel.RunActivationResult_Commands{Commands: &kernel.Commands{Commands: r.commands(true)}},
 	})
 }
 
 // answer is what the activation did.
 func (r *run) answer(a *kernel.RunActivation) *kernel.RunActivationResult {
-	result := &kernel.RunActivationResult{ActivationId: a.GetActivationId()}
-	for _, query := range a.GetQueries() {
-		result.Queries = append(result.Queries, &kernel.QueryAnswer{
-			QueryId: query.GetQueryId(),
-			Answer: &kernel.QueryAnswer_Failure{Failure: &kernel.Failure{
-				Message: fmt.Sprintf("workflow %q has no query %q", r.ref.GetWorkflowType(), query.GetName()),
-			}},
-		})
-	}
-	for _, resolution := range a.GetResolutions() {
-		if update := resolution.GetUpdate(); update != nil {
-			result.Updates = append(result.Updates, &kernel.UpdateAnswer{
-				UpdateId: update.GetUpdateId(),
-				Answer: &kernel.UpdateAnswer_Rejected{Rejected: &kernel.Failure{
-					Message: fmt.Sprintf("workflow %q has no update %q", r.ref.GetWorkflowType(), update.GetName()),
-				}},
-			})
-		}
-	}
+	result := &kernel.RunActivationResult{ActivationId: a.GetActivationId(), Queries: r.queries, Updates: r.updates}
+	r.queries, r.updates = nil, nil
 
-	commands := r.commands()
+	commands := r.commands(false)
+	var restart *RestartFreshCall
+	if errors.As(r.failure, &restart) && restart.err != nil {
+		r.failure, restart = restart.err, nil
+	}
 	switch {
 	case !r.ended:
 	case r.failure == nil:
 		commands = append(commands, &kernel.Command{What: &kernel.Command_CompleteRun{
 			CompleteRun: &kernel.CompleteRun{Result: payloadOf(r.result)},
 		}})
+	case restart != nil:
+		commands = append(commands, &kernel.Command{What: &kernel.Command_RestartFresh{RestartFresh: restart.command}})
 	case r.cancelDelivered && errors.Is(r.failure, ErrWorkflowCanceled):
 		commands = append(commands, &kernel.Command{What: &kernel.Command_EndCancelled{
 			EndCancelled: &kernel.EndCancelled{},

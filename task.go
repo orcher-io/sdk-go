@@ -33,8 +33,10 @@ type taskAttempt struct {
 	assignment *host.TaskAssignment
 	// heartbeat sends progress and says whether to stop.
 	heartbeat func(details []byte, hasDetails bool) (cancelled bool, err error)
-	cancel    context.CancelCauseFunc
-	log       *slog.Logger
+	// appendStream writes an encoded StreamAppend.
+	appendStream func([]byte) ([]byte, error)
+	cancel       context.CancelCauseFunc
+	log          *slog.Logger
 
 	mu            sync.Mutex
 	usage         host.TaskUsage
@@ -107,6 +109,20 @@ func (c TaskContext) RecordRateLimitUse(used uint64) {
 	c.attempt.mu.Lock()
 	defer c.attempt.mu.Unlock()
 	c.attempt.rateLimitUsed = used
+}
+
+// Stream is a stream of the workflow run, to write to as the task goes, such
+// as a model's tokens. Clients read it with WorkflowHandle.Stream.
+func (c TaskContext) Stream(name string) *StreamWriter {
+	a := c.attempt
+	return &StreamWriter{
+		name:   name,
+		append: a.appendStream,
+		writer: func(append *host.StreamAppend) {
+			append.Writer = &host.StreamAppend_TaskToken{TaskToken: a.assignment.GetToken()}
+		},
+		cancelled: func() { a.cancel(ErrTaskCanceled) },
+	}
 }
 
 // UsageRecord is what one call to a model used.
@@ -215,6 +231,7 @@ func millionths(amount float64) (uint64, bool) {
 type taskHost interface {
 	TaskCancelled(token []byte) (bool, error)
 	Heartbeat(heartbeat []byte) ([]byte, error)
+	AppendStream(append []byte) ([]byte, error)
 }
 
 var _ taskHost = (*core.Host)(nil)
@@ -253,8 +270,9 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 		defer stop()
 	}
 	attempt := &taskAttempt{
-		assignment: assignment,
-		cancel:     cancel,
+		assignment:   assignment,
+		appendStream: r.host.AppendStream,
+		cancel:       cancel,
 		log: r.log.With("task", d.name, "task_id", assignment.GetTaskId(),
 			"workflow_id", assignment.GetRun().GetWorkflowId(), "run_id", assignment.GetRun().GetRunId(),
 			"attempt", assignment.GetAttempt()),
@@ -270,7 +288,9 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 	})
 
 	taskCtx := TaskContext{Context: ctx, attempt: attempt}
-	result, err := r.call(d, taskCtx, firstPayload(assignment.GetInput()))
+	result, err := guarded("task", attempt.log, func() ([]byte, error) {
+		return d.run(r.receivers[d.name], taskCtx, firstPayload(assignment.GetInput()))
+	})
 
 	attempt.mu.Lock()
 	defer attempt.mu.Unlock()
@@ -299,9 +319,9 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 	return outcome
 }
 
-// call runs the task's function. A panic, or a goroutine ended by
-// runtime.Goexit, is the task's failure and not the worker's.
-func (r *tasksRunner) call(d *taskDefinition, ctx TaskContext, input []byte) (result []byte, err error) {
+// guarded runs the function of a task or an actor's operation. A panic, or a
+// goroutine ended by runtime.Goexit, is its failure and not the worker's.
+func guarded(what string, log *slog.Logger, f func() ([]byte, error)) (result []byte, err error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -314,10 +334,10 @@ func (r *tasksRunner) call(d *taskDefinition, ctx TaskContext, input []byte) (re
 			if value == nil {
 				value = "it called runtime.Goexit"
 			}
-			err = &panicked{what: "task", value: value}
-			ctx.Logger().Error("task panicked", "panic", value, "stack", stack())
+			err = &panicked{what: what, value: value}
+			log.Error(what+" panicked", "panic", value, "stack", stack())
 		}()
-		result, err = d.run(r.receivers[d.name], ctx, input)
+		result, err = f()
 		returned = true
 	}()
 	<-done

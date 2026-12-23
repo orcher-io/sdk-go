@@ -3,7 +3,6 @@ package orcher
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -11,11 +10,7 @@ import (
 
 // The library's clock and the context's race most when the machine is busy.
 func TestADeadlineIsTheContextsOnAnEngine(t *testing.T) {
-	server := os.Getenv("ORCHER_TEST_SERVER")
-	if server == "" {
-		t.Skip("ORCHER_TEST_SERVER is not set")
-	}
-	client, err := NewClient(t.Context(), ClientConfig{ServerURL: server})
+	client, err := NewClient(t.Context(), ClientConfig{ServerURL: engineServer(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

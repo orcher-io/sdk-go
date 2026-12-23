@@ -42,30 +42,12 @@ func TestRecordedRuns(t *testing.T) {
 	}
 	command := exec.Command(verify, "vectors", "--sdk", "rust", "--timeout", "10", "--runtime", os.Args[0])
 	command.Env = append(os.Environ(), runtimeVariable+"=1")
-	// It fails while any recorded run does; which must pass is below.
-	report, _ := command.CombinedOutput()
-	passed := make(map[string]int)
-	for line := range strings.Lines(string(report)) {
-		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[0] != "ok" && fields[0] != "FAIL" {
-			continue
-		}
-		if fields[0] == "ok" {
-			passed[fields[2]]++
-		}
+	report, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, report)
 	}
-	for workflow, activations := range map[string]int{
-		"task_input_roundtrip":   2,
-		"sleep_once":             2,
-		"task_retries_exhausted": 2,
-		"cancel_saga":            4,
-	} {
-		if passed[workflow] != activations {
-			t.Errorf("%s: %d of %d activations pass", workflow, passed[workflow], activations)
-		}
-	}
-	if t.Failed() {
-		t.Logf("%s", report)
+	if passed := strings.Count(string(report), "ok    rust/"); passed != 23 {
+		t.Errorf("%d activations were replayed, not 23", passed)
 	}
 }
 
@@ -76,6 +58,9 @@ func serveRecordedRuns(in io.Reader, out io.Writer) error {
 	runner.anyScheme = true
 	runner.stepID = func(kind stepKind, sequence uint64, name string) string {
 		return fmt.Sprintf("%s_%d", name, sequence) // the Rust SDK's before sdk-core named steps
+	}
+	runner.childID = func(r *run, sequence uint64) string {
+		return fmt.Sprintf("%s-child-%d", r.ref.GetWorkflowId(), sequence)
 	}
 	reader := bufio.NewReader(in)
 	for {
@@ -115,6 +100,27 @@ type (
 	sleptOut struct {
 		Slept bool `json:"slept"`
 	}
+	childIn struct {
+		N int `json:"n"`
+	}
+	childOut struct {
+		ChildSaw int `json:"child_saw"`
+		Doubled  int `json:"doubled"`
+	}
+	childFailedOut struct {
+		ChildFailed bool `json:"child_failed"`
+	}
+	twoOut struct {
+		First  int `json:"first"`
+		Second int `json:"second"`
+	}
+	keyedIn struct {
+		Key string `json:"key"`
+	}
+	eventOut struct {
+		Received any  `json:"received"` // first, as it was recorded
+		TimedOut bool `json:"timed_out"`
+	}
 	compensatedOut struct {
 		Compensated int `json:"compensated"`
 	}
@@ -134,7 +140,39 @@ func recordedWorkflows() []*workflowDefinition {
 	}).Retry(3)
 	reserve := Task("cancel_reserve", func(TaskContext, empty) (string, error) { return "reserved", nil }).Retry(1)
 	release := Task("cancel_release", func(TaskContext, empty) (string, error) { return "released", nil }).Retry(1)
+	child := Workflow[childIn, childOut]("contract_child", nil)
+	failing := Workflow[empty, empty]("failing_child", nil)
 	return []*workflowDefinition{
+		Workflow("parent_starts_child", func(ctx *WorkflowContext, in childIn) (childOut, error) {
+			return ctx.ExecuteChildWorkflow(child, in).Get()
+		}).definition,
+		Workflow("parent_catches_child_failure", func(ctx *WorkflowContext, _ empty) (childFailedOut, error) {
+			_, err := ctx.ExecuteChildWorkflow(failing, empty{}).Get()
+			if _, failed := errors.AsType[*ChildWorkflowFailedError](err); failed {
+				return childFailedOut{true}, nil
+			}
+			return childFailedOut{}, err
+		}).definition,
+		Workflow("parent_two_children_parallel", func(ctx *WorkflowContext, _ empty) (twoOut, error) {
+			a, err := ctx.StartChildWorkflow(child, childIn{10}).Get()
+			if err != nil {
+				return twoOut{}, err
+			}
+			b, err := ctx.StartChildWorkflow(child, childIn{20}).Get()
+			if err != nil {
+				return twoOut{}, err
+			}
+			first, err := a.Result()
+			if err != nil {
+				return twoOut{}, err
+			}
+			second, err := b.Result()
+			return twoOut{first.Doubled, second.Doubled}, err
+		}).definition,
+		Workflow("wait_for_event_timeout", func(ctx *WorkflowContext, _ keyedIn) (eventOut, error) {
+			value, arrived, err := ctx.WaitForEventWithTimeout[any]("contract_event", 2*time.Second)
+			return eventOut{value, !arrived}, err
+		}).definition,
 		Workflow("task_input_roundtrip", func(ctx *WorkflowContext, in valueIn) (echoedOut, error) {
 			return ctx.ExecuteTask(echo, in).Get()
 		}).definition,

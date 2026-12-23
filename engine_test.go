@@ -139,6 +139,86 @@ var (
 	})
 )
 
+var (
+	engineChild = Workflow("engine-child", func(ctx *WorkflowContext, n int) (int, error) {
+		if n < 0 {
+			return 0, errors.New("it is negative")
+		}
+		by, err := ctx.WaitForEvent[int]("by")
+		return n * by, err
+	})
+	engineParent = Workflow("engine-parent", func(ctx *WorkflowContext, _ empty) (string, error) {
+		child, err := ctx.StartChildWorkflow(engineChild, 6).WorkflowID(ctx.WorkflowID() + "/mine").Get()
+		if err != nil {
+			return "", err
+		}
+		stopped, err := ctx.StartChildWorkflow(engineChild, 1).Get()
+		if err != nil {
+			return "", err
+		}
+		_, negative := ctx.ExecuteChildWorkflow(engineChild, -1).Get()
+		if err := child.SendEvent("by", 7); err != nil {
+			return "", err
+		}
+		product, err := child.Result()
+		if err != nil {
+			return "", err
+		}
+		if err := stopped.Cancel(); err != nil {
+			return "", err
+		}
+		_, cancelled := stopped.Result()
+		codes := ""
+		for _, err := range []error{negative, cancelled} {
+			failed, ok := errors.AsType[*ChildWorkflowFailedError](err)
+			if !ok {
+				return "", fmt.Errorf("a child ended with %v", err)
+			}
+			codes += fmt.Sprint(" ", failed.Reason, ";")
+		}
+		return fmt.Sprint(product, codes, " ", child.RunID() != ""), nil
+	})
+	engineItems = Query("engine-items", func(ctx *WorkflowContext, _ empty) ([]string, error) {
+		items, _, err := ctx.GetState[[]string]("items")
+		return items, err
+	})
+	engineAdd = Update("engine-add", func(ctx *WorkflowContext, item string) (int, error) {
+		if item == "" {
+			return 0, errors.New("an item needs a name")
+		}
+		items, _, err := ctx.GetState[[]string]("items")
+		if err != nil {
+			return 0, err
+		}
+		items = append(items, item)
+		return len(items), ctx.SetState("items", items)
+	})
+	engineCart = Workflow("engine-cart", func(ctx *WorkflowContext, _ empty) ([]string, error) {
+		_, early, err := ctx.WaitForEventWithTimeout[string]("pay", 200*time.Millisecond)
+		if err != nil || early {
+			return nil, fmt.Errorf("paid early: %v, %w", early, err)
+		}
+		card, paid, err := ctx.WaitForEventWithTimeout[string]("pay", time.Minute)
+		if err != nil || !paid {
+			return nil, fmt.Errorf("paid: %v, %w", paid, err)
+		}
+		items, _, err := ctx.GetState[[]string]("items")
+		return append(items, card), err
+	})
+	engineRestarts = Workflow("engine-restarts", func(ctx *WorkflowContext, n int) (string, error) {
+		if !ctx.Patched("counting") {
+			return "", errors.New("a new run is not patched")
+		}
+		if err := ctx.Sleep(time.Millisecond); err != nil {
+			return "", err
+		}
+		if n < 3 {
+			return "", ctx.RestartFresh(n + 1)
+		}
+		return fmt.Sprint("run ", n, ctx.Patched("counting")), nil
+	})
+)
+
 func TestOnAnEngine(t *testing.T) {
 	server := os.Getenv("ORCHER_TEST_SERVER")
 	if server == "" {
@@ -152,7 +232,8 @@ func TestOnAnEngine(t *testing.T) {
 func onAnEngine(t *testing.T, server string, live int) {
 	queue := "go-" + newUUID()
 	worker, err := NewWorkerBuilder().ServerURL(server).TaskQueue(queue).MaxLiveRuns(live).
-		Workflows(engineConfirm, engineEach, engineSteady, engineFailures, engineFails, engineCancelled, engineLong).
+		Workflows(engineConfirm, engineEach, engineSteady, engineFailures, engineFails, engineCancelled, engineLong,
+			engineChild, engineParent, engineCart, engineRestarts).
 		Tasks(engineSend, engineDouble, engineCount, engineFlaky, engineDecline, enginePanic, engineWaits).
 		Build(t.Context())
 	if err != nil {
@@ -225,6 +306,39 @@ func onAnEngine(t *testing.T, server string, live int) {
 			}
 			if status, err := handle.Status(limited); err != nil || status != StatusFailed {
 				t.Errorf("its status is %v, %v", status, err)
+			}
+		})
+		t.Run("children", func(t *testing.T) {
+			t.Parallel()
+			check(t, limited, client, engineParent, empty{}, options, "42 it is negative; Child workflow was cancelled; true")
+		})
+		t.Run("a restart", func(t *testing.T) {
+			t.Parallel()
+			check(t, limited, client, engineRestarts, 1, options, "run 3 true")
+		})
+		t.Run("events, a query and updates", func(t *testing.T) {
+			t.Parallel()
+			cart, err := client.StartWorkflow(limited, engineCart, empty{}, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, item := range []string{"tea", "milk"} {
+				if n, err := cart.Update(limited, engineAdd, item); err != nil || n != i+1 {
+					t.Errorf("adding %s: %d, %v", item, n, err)
+				}
+			}
+			if _, err := cart.Update(limited, engineAdd, ""); err == nil || !strings.Contains(err.Error(), "an item needs a name") {
+				t.Errorf("adding nothing: %v", err)
+			}
+			if items, err := cart.Query(limited, engineItems, empty{}); err != nil || !slices.Equal(items, []string{"tea", "milk"}) {
+				t.Errorf("asked, it has %q, %v", items, err)
+			}
+			time.Sleep(300 * time.Millisecond) // past its first wait
+			if err := cart.SendEvent(limited, "pay", "visa"); err != nil {
+				t.Fatal(err)
+			}
+			if items, err := cart.Result(limited); err != nil || !slices.Equal(items, []string{"tea", "milk", "visa"}) {
+				t.Errorf("it ended with %q, %v", items, err)
 			}
 		})
 		t.Run("a long history", func(t *testing.T) {
