@@ -1,0 +1,35 @@
+name: Dependency audit
+
+# Checks the Go dependencies against published security
+# advisories: when a pull request changes them, and every week, since an
+# advisory can appear for a version that has not changed.
+
+on:
+  pull_request:
+    paths:
+      - "go.mod"
+      - "go.sum"
+      - "**/*.go"
+      - ".github/workflows/dependency-audit.yml"
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      # Reports only the vulnerable code this module can reach.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
