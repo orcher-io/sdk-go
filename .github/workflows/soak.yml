@@ -11,8 +11,6 @@ on:
       duration:
         description: How long, such as 30m
         default: 2h
-  push:
-    branches: [orcher/soak]
 
 permissions:
   contents: read
