@@ -1,0 +1,45 @@
+name: Soak
+
+# Two hours of calls into the library, with garbage collection and recovered
+# faults going on: what goes wrong between Go and a library it loads can take
+# long to show.
+on:
+  schedule:
+    - cron: "0 2 * * 0"
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: How long, such as 30m
+        default: 2h
+  push:
+    branches: [orcher/soak]
+
+permissions:
+  contents: read
+
+env:
+  TESTLIB: internal/core/testlib/Cargo.toml
+
+jobs:
+  soak:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      CGO_ENABLED: "0"
+      DURATION: ${{ inputs.duration || '2h' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: internal/core/testlib
+      - run: cargo build --manifest-path ${{ env.TESTLIB }} --release
+      - shell: bash
+        run: go test -v -timeout 0 -run TestUnderLoad ./internal/core -args -soak "$DURATION"
