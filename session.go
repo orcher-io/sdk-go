@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // Every worker runs these tasks itself, without the SDK.
@@ -95,11 +96,11 @@ func (c *WorkflowContext) CreateSession(options SessionOptions) (*SessionContext
 	if err := options.valid(); err != nil {
 		return nil, err
 	}
-	if err := c.run.usable(); err != nil {
+	if err := c.run.Usable(); err != nil {
 		return nil, err
 	}
 	wait := orDuration(options.CreationTimeout, 30*time.Second)
-	create := c.run.sessionTask(createSessionTask, c.TaskQueue(), wait, func(sequence uint64) any {
+	create := sessionTask(c.run, createSessionTask, c.TaskQueue(), wait, func(sequence uint64) any {
 		return createSessionInput{
 			// A worker tells its sessions apart by this, whichever run they
 			// are of.
@@ -118,15 +119,15 @@ func (c *WorkflowContext) CreateSession(options SessionOptions) (*SessionContext
 }
 
 // sessionTask calls one of the tasks that workers run themselves.
-func (r *run) sessionTask(name, queue string, timeout time.Duration, input func(sequence uint64) any) *call {
-	var c *call
-	c = r.issue(stepTask, name, func(satisfied bool) *kernel.Command {
+func sessionTask(r *runtime.Run, name, queue string, timeout time.Duration, input func(sequence uint64) any) *runtime.Call {
+	var c *runtime.Call
+	c = r.Issue(runtime.StepTask, name, func(satisfied bool) *kernel.Command {
 		task := &kernel.RunTask{TaskType: name}
 		if !satisfied {
 			// Its fields are strings and numbers, which always encode.
-			data, _ := encode(input(c.sequence))
+			data, _ := runtime.Encode(input(c.Sequence()))
 			task.TaskQueue = queue
-			task.Input = []*kernel.Payload{payloadOf(data)}
+			task.Input = []*kernel.Payload{runtime.Payload(data)}
 			task.AttemptTimeout = durationpb.New(timeout)
 		}
 		return &kernel.Command{What: &kernel.Command_RunTask{RunTask: task}}
@@ -150,13 +151,13 @@ func (s *SessionContext) ExecuteTask[I, O any](task *TaskDef[I, O], input I) *Ta
 // Complete ends the session, so that its worker has room for another. It does
 // not wait. Calling it again does nothing.
 func (s *SessionContext) Complete() {
-	if s.closed || s.ctx.run.usable() != nil {
+	if s.closed || s.ctx.run.Usable() != nil {
 		return
 	}
 	s.closed = true
-	s.ctx.run.sessionTask(completeSessionTask, s.info.SessionQueue, completeSessionTimeout, func(uint64) any {
+	sessionTask(s.ctx.run, completeSessionTask, s.info.SessionQueue, completeSessionTimeout, func(uint64) any {
 		return completeSessionInput{s.info.SessionID}
-	}).kept = true
+	}).Keep()
 }
 
 // IsOpen says whether the session can still run tasks.

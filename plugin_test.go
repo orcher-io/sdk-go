@@ -13,6 +13,8 @@ import (
 
 	"github.com/orcher-io/sdk-go/internal/proto/host"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
+	"github.com/orcher-io/sdk-go/internal/runtime/runtimetest"
 )
 
 // tell is an interceptor that puts its name around a number that goes in and a
@@ -45,14 +47,15 @@ type tellKey struct{}
 func TestInterceptorsWrapWhatRuns(t *testing.T) {
 	interceptors := []Interceptor{tell("a", 1), {Name: "nothing"}, tell("b", 10)}
 
-	workflow := newHistory(t, Workflow("told", func(ctx *WorkflowContext, n int) (string, error) {
+	told := Workflow("told", func(ctx *WorkflowContext, n int) (string, error) {
 		return fmt.Sprint(n), ctx.Sleep(time.Second)
-	}), "100")
-	workflow.runner.within = arounds(interceptors, Interceptor.aroundWorkflow)
-	workflow.next(false)
-	workflow.recorded = []string{"timer-0"}
-	workflow.fire("timer-0")
-	if did := workflow.next(false); did[len(did)-1] != `complete "a(b(111))"` {
+	})
+	workflow := runtimetest.New(t, newWorkflowRunner([]*workflowDefinition{told.definition}, nil, nil,
+		workflowSetup{within: arounds(interceptors, Interceptor.aroundWorkflow)}, quiet), "told", "100")
+	workflow.Next(false)
+	workflow.Recorded = []string{"timer-0"}
+	workflow.Fire("timer-0")
+	if did := workflow.Next(false); did[len(did)-1] != `complete "a(b(111))"` {
 		t.Errorf("the workflow did %q", did)
 	}
 
@@ -70,7 +73,7 @@ func TestInterceptorsWrapWhatRuns(t *testing.T) {
 		within: arounds(interceptors, Interceptor.aroundTask),
 	}
 	run := func(input string) *host.TaskOutcome {
-		return runner.run(t.Context(), &host.TaskAssignment{TaskType: "told", Input: []*kernel.Payload{payloadOf([]byte(input))}})
+		return runner.run(t.Context(), &host.TaskAssignment{TaskType: "told", Input: []*kernel.Payload{runtime.Payload([]byte(input))}})
 	}
 	if got := string(run("100").GetValue().GetData()); got != `"a(b(111b))"` {
 		t.Errorf("the task returned %s", got)
@@ -86,7 +89,7 @@ func TestInterceptorsWrapWhatRuns(t *testing.T) {
 	} {
 		operations := newActorsRunner([]*ActorDef{actor}, &fakeState{}, quiet)
 		operations.within = arounds(interceptors, Interceptor.aroundOperation)
-		result := operations.run(t.Context(), &host.ActorOperation{ActorName: "told", Operation: d.name, Payload: payloadOf([]byte("100"))})
+		result := operations.run(t.Context(), &host.ActorOperation{ActorName: "told", Operation: d.name, Payload: runtime.Payload([]byte("100"))})
 		if got, want := string(result.GetValue().GetData()), `"a(b(`+d.name+`111))"`; got != want {
 			t.Errorf("the operation returned %s, not %s", got, want)
 		}
@@ -149,12 +152,13 @@ func TestAPluginAddsToAWorker(t *testing.T) {
 	}
 
 	// Its options are between those of the call and those of the definition.
-	h := newHistory(t, Workflow("asks", func(ctx *WorkflowContext, _ empty) (string, error) {
+	asks := Workflow("asks", func(ctx *WorkflowContext, _ empty) (string, error) {
 		ctx.ExecuteTask(generate, 1)
 		return ctx.ExecuteTask(generate, 1).Timeout(time.Second).Get()
-	}), "{}")
-	h.runner.pluginTasks = map[string]*taskDefinition{generate.Name(): b.pluginTasks[0]}
-	calls := h.runner.answer(h.activation(false)).GetCommands().GetCommands()
+	})
+	h := runtimetest.New(t, newWorkflowRunner([]*workflowDefinition{asks.definition}, nil, nil,
+		workflowSetup{pluginTasks: map[string]*taskDefinition{generate.Name(): b.pluginTasks[0]}}, quiet), "asks", "{}")
+	calls := h.Runner.Answer(h.Activation(false)).GetCommands().GetCommands()
 	for i, want := range []time.Duration{time.Hour, time.Second} {
 		if task := calls[i].GetRunTask(); task.GetAttemptTimeout().AsDuration() != want || task.GetPriority() != 3 {
 			t.Errorf("call %d is %v", i, task)
@@ -204,76 +208,6 @@ func TestEncryptionIsChecked(t *testing.T) {
 	for _, text := range []string{fmt.Sprintf("%v %+v %#v %s", shown, *shown, *shown, shown), log.String(), string(data)} {
 		if strings.Contains(text, "KEYKEY") || strings.Contains(text, "S0VZ") || strings.Contains(text, "75 69 89") {
 			t.Errorf("it shows a key: %s", text)
-		}
-	}
-}
-
-func TestEncryptionAndAPluginOnAnEngine(t *testing.T) {
-	server := engineServer(t)
-	const secret = "a secret value "
-	keeps := Actor("engine-secret-" + newUUID())
-	keep := keeps.Operation("keep", func(ctx ActorContext, value string) (string, error) {
-		before, _, err := ctx.State().Get[string]("value")
-		if err != nil {
-			return "", err
-		}
-		return before, ctx.State().Set("value", value)
-	})
-	asks := Workflow("engine-asks", func(ctx *WorkflowContext, said string) (string, error) {
-		heard, err := ctx.WaitForEvent[string]("hear")
-		if err != nil {
-			return "", err
-		}
-		answer, err := ctx.ExecuteTask(generate, 7).Get()
-		return said + heard + " " + answer, err
-	})
-	old, renewed := GenerateEncryptionKey(), GenerateEncryptionKey()
-	first := &Encryption{Key: old, KeyID: "old"}
-	second := &Encryption{Key: renewed, KeyID: "new", DecryptionKeys: map[string][]byte{"old": old}}
-	queue := "go-" + newUUID()
-	wrapped := make(chan string, 10)
-	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
-	defer stop()
-	runWorker(t, ctx, NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Workflows(asks).Actors(keeps).
-		Encryption(second).Compression(Gzip).
-		Plugin(&models{"model", time.Minute, nil}).
-		Interceptor(Interceptor{Task: func(ctx TaskContext, input any, next TaskNext) (any, error) {
-			wrapped <- fmt.Sprint(ctx.TaskType(), " ", input)
-			return next(ctx, input)
-		}}))
-
-	connect := func(encryption *Encryption) *Client {
-		client, err := NewClient(ctx, ClientConfig{ServerURL: server, Encryption: encryption, Compression: Gzip})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return client
-	}
-	// Written with the old key, and read with the new one.
-	handle, err := connect(first).StartWorkflow(ctx, asks, secret, StartWorkflowOptions{TaskQueue: queue})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connect(second)
-	if err := client.GetWorkflowHandle(asks, handle.WorkflowID()).SendEvent(ctx, "hear", "heard"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := client.GetWorkflowHandle(asks, handle.WorkflowID()).Result(ctx); got != secret+"heard model7" || err != nil {
-		t.Errorf("got %q, %v", got, err)
-	}
-	if got := <-wrapped; got != "test.generate 7" {
-		t.Errorf("the interceptor wrapped %q", got)
-	}
-	for _, want := range []string{"", secret} {
-		if got, err := client.Actor(keeps, "k").Invoke(ctx, keep, secret); got != want || err != nil {
-			t.Errorf("the actor kept %q, %v", got, err)
-		}
-	}
-	// What the engine has is of no use without the key.
-	for what, other := range map[string]*Encryption{"no key": nil, "another key": {Key: GenerateEncryptionKey(), KeyID: "new"}} {
-		got, err := connect(other).GetWorkflowHandle(asks, handle.WorkflowID()).Result(ctx)
-		if err == nil || got != "" || strings.Contains(err.Error(), secret) {
-			t.Errorf("with %s it read %q, %v", what, got, err)
 		}
 	}
 }

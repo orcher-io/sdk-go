@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // OrphanPolicy says what happens to a child workflow that still runs when its
@@ -27,7 +28,7 @@ const (
 // childCall is a call of a child workflow with its options, shared by those
 // that wait for its result and those that do not.
 type childCall struct {
-	call    *call
+	call    *runtime.Call
 	command *kernel.StartChild
 	name    string
 	err     error
@@ -35,36 +36,36 @@ type childCall struct {
 	invalid bool
 }
 
-func newChildCall[I, O any](r *run, workflow *WorkflowDef[I, O], input I) *childCall {
+func newChildCall[I, O any](r *runtime.Run, workflow *WorkflowDef[I, O], input I) *childCall {
 	name := workflow.definition.name
 	c := &childCall{name: name}
-	if c.err = r.usable(); c.err != nil {
+	if c.err = r.Usable(); c.err != nil {
 		return c
 	}
 	c.command = &kernel.StartChild{
 		WorkflowType: name,
-		TaskQueue:    r.ref.GetTaskQueue(),
+		TaskQueue:    r.Ref().GetTaskQueue(),
 		OrphanPolicy: kernel.OrphanPolicy_ORPHAN_POLICY_CANCEL,
 	}
-	c.call = r.issue(stepChild, name, func(satisfied bool) *kernel.Command {
+	c.call = r.Issue(runtime.StepChild, name, func(satisfied bool) *kernel.Command {
 		if c.invalid {
 			return nil
 		}
-		c.command.WorkflowId = c.call.id
+		c.command.WorkflowId = c.call.ID()
 		what := c.command
 		if satisfied {
-			what = &kernel.StartChild{WorkflowId: c.call.id, WorkflowType: name}
+			what = &kernel.StartChild{WorkflowId: c.call.ID(), WorkflowType: name}
 		}
 		return &kernel.Command{What: &kernel.Command_StartChild{StartChild: what}}
 	})
-	if !c.call.answered() {
+	if !c.call.Answered() {
 		// Now, since the workflow may change what input points to.
-		data, err := encode(input)
+		data, err := runtime.Encode(input)
 		if err != nil {
-			c.err, c.invalid = named("the input of workflow", name, err), true
+			c.err, c.invalid = runtime.Named("the input of workflow", name, err), true
 			return c
 		}
-		c.command.Input = []*kernel.Payload{payloadOf(data)}
+		c.command.Input = []*kernel.Payload{runtime.Payload(data)}
 	}
 	return c
 }
@@ -73,11 +74,11 @@ func newChildCall[I, O any](r *run, workflow *WorkflowDef[I, O], input I) *child
 func (c *childCall) option(name string, change func(*kernel.StartChild) error) {
 	switch {
 	case c.err != nil:
-	case c.call.sealed:
+	case c.call.Sealed():
 		c.err = fmt.Errorf("orcher: child workflow %q: %s was set after the child was started; chain options onto the call", c.name, name)
 	default:
 		if err := change(c.command); err != nil {
-			c.err, c.invalid = named("child workflow", c.name, err), true
+			c.err, c.invalid = runtime.Named("child workflow", c.name, err), true
 		}
 	}
 }
@@ -87,7 +88,7 @@ func (c *childCall) workflowID(id string) {
 		if id == "" {
 			return errors.New("the workflow id is empty")
 		}
-		c.call.name(id)
+		c.call.SetID(id)
 		return nil
 	})
 }
@@ -131,13 +132,13 @@ func childResult[O any](c *childCall) (O, error) {
 	if c.err != nil {
 		return zero, c.err
 	}
-	if err := c.call.wait(); err != nil {
+	if err := c.call.Wait(); err != nil {
 		return zero, err
 	}
-	how := c.call.outcome.outcome
+	how := c.call.Outcome()
 	failed := &ChildWorkflowFailedError{
 		WorkflowType: c.name,
-		WorkflowID:   c.call.id,
+		WorkflowID:   c.call.ID(),
 		Reason:       how.GetFailure().GetMessage(),
 		Code:         failureCode(how.GetFailure().GetCode(), how.GetEnd()),
 	}
@@ -157,9 +158,9 @@ func childResult[O any](c *childCall) (O, error) {
 		if how.GetFailure() != nil {
 			break
 		}
-		result, err := decode[O](how.GetValue().GetData())
+		result, err := runtime.Decode[O](how.GetValue().GetData())
 		if err != nil {
-			return zero, named("the result of workflow", c.name, err)
+			return zero, runtime.Named("the result of workflow", c.name, err)
 		}
 		return result, nil
 	}
@@ -229,7 +230,7 @@ type ChildWorkflowStart[O any] struct{ child *childCall }
 func (c *WorkflowContext) StartChildWorkflow[I, O any](workflow *WorkflowDef[I, O], input I) *ChildWorkflowStart[O] {
 	child := newChildCall(c.run, workflow, input)
 	if child.call != nil {
-		child.call.kept = true
+		child.call.Keep()
 	}
 	return &ChildWorkflowStart[O]{child}
 }
@@ -273,7 +274,7 @@ func (c *ChildWorkflowStart[O]) Get() (*ChildWorkflowHandle[O], error) {
 		return nil, c.child.err
 	}
 	// The handle names the child, so its id no longer changes.
-	c.child.call.sealed = true
+	c.child.call.Seal()
 	return &ChildWorkflowHandle[O]{c.child}, nil
 }
 
@@ -281,11 +282,13 @@ func (c *ChildWorkflowStart[O]) Get() (*ChildWorkflowHandle[O], error) {
 type ChildWorkflowHandle[O any] struct{ child *childCall }
 
 // WorkflowID is the child's workflow id.
-func (h *ChildWorkflowHandle[O]) WorkflowID() string { return h.child.call.id }
+func (h *ChildWorkflowHandle[O]) WorkflowID() string { return h.child.call.ID() }
 
 // RunID is the child's run id, or empty until the workflow has waited for
 // something after starting it.
-func (h *ChildWorkflowHandle[O]) RunID() string { return h.child.call.run.children[h.child.call.id] }
+func (h *ChildWorkflowHandle[O]) RunID() string {
+	return h.child.call.Run().ChildRunID(h.child.call.ID())
+}
 
 // WorkflowType is the name the child's workflow is defined under.
 func (h *ChildWorkflowHandle[O]) WorkflowType() string { return h.child.name }
@@ -297,15 +300,15 @@ func (h *ChildWorkflowHandle[O]) Result() (O, error) { return childResult[O](h.c
 // SendEvent sends the child an event, which it takes with
 // WorkflowContext.WaitForEvent.
 func (h *ChildWorkflowHandle[O]) SendEvent(eventName string, value any) error {
-	data, err := encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
-		return named("the event", eventName, err)
+		return runtime.Named("the event", eventName, err)
 	}
 	id := h.WorkflowID()
 	return h.once("send_event:"+id+":"+eventName, &kernel.Command{What: &kernel.Command_SendEvent{SendEvent: &kernel.SendEvent{
 		WorkflowId: id,
 		Name:       eventName,
-		Payload:    payloadOf(data),
+		Payload:    runtime.Payload(data),
 	}}})
 }
 
@@ -318,10 +321,10 @@ func (h *ChildWorkflowHandle[O]) Cancel() error {
 // once has the engine do what history could not say was done: a recorded value
 // says it, so that a replay does not ask again.
 func (h *ChildWorkflowHandle[O]) once(stepName string, command *kernel.Command) error {
-	r := h.child.call.run
-	if err := r.usable(); err != nil {
+	r := h.child.call.Run()
+	if err := r.Usable(); err != nil {
 		return err
 	}
-	r.recordValue(stepName, command, func() ([]byte, error) { return []byte("null"), nil })
+	r.RecordValue(stepName, command, func() ([]byte, error) { return []byte("null"), nil })
 	return nil
 }

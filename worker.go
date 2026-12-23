@@ -356,7 +356,7 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		return nil, fmt.Errorf("orcher: the worker cannot start: %w", errors.Join(problems...))
 	}
 
-	library, err := coreLibrary()
+	library, err := core.Shared()
 	if err != nil {
 		return nil, err
 	}
@@ -491,13 +491,15 @@ func (w *Worker) Run(ctx context.Context) error {
 	// Tasks go on after ctx ends, for the grace time.
 	work, giveUp := context.WithCancel(context.WithoutCancel(ctx))
 	defer giveUp()
-	workflows := newWorkflowRunner(w.workflows, w.log).handlers(w.queries, w.updates)
-	workflows.within = arounds(w.interceptors, Interceptor.aroundWorkflow)
-	workflows.pluginTasks = make(map[string]*taskDefinition, len(w.pluginTasks))
-	for _, d := range w.pluginTasks {
-		workflows.pluginTasks[d.name] = d
+	setup := workflowSetup{
+		within:      arounds(w.interceptors, Interceptor.aroundWorkflow),
+		pluginTasks: make(map[string]*taskDefinition, len(w.pluginTasks)),
 	}
-	workflows.checkpoint = func(progress *kernel.RunActivationResult) {
+	for _, d := range w.pluginTasks {
+		setup.pluginTasks[d.name] = d
+	}
+	workflows := newWorkflowRunner(w.workflows, w.queries, w.updates, setup, w.log)
+	workflows.Checkpoint = func(progress *kernel.RunActivationResult) {
 		data, err := proto.Marshal(progress)
 		if err == nil {
 			err = running.Checkpoint(data)
@@ -529,7 +531,7 @@ func (w *Worker) Run(ctx context.Context) error {
 				if err := proto.Unmarshal(data, &activation); err != nil {
 					return err
 				}
-				result, err := proto.Marshal(workflows.answer(&activation))
+				result, err := proto.Marshal(workflows.Answer(&activation))
 				if err != nil {
 					return err
 				}
@@ -581,7 +583,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	go func() {
 		handlers.Wait()
 		tasks.watches.Wait()
-		workflows.dropAll()
+		workflows.DropAll()
 		running.Free()
 		close(settled)
 	}()
@@ -638,4 +640,54 @@ func (w *Worker) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// definitions is every workflow, task, actor, query and update the program defines. A definition
+// registers itself when it is made, which for a package's variables is before
+// main runs, and a worker runs all of them unless it is given a list.
+var definitions registry
+
+type registry struct {
+	mu        sync.Mutex
+	workflows []*workflowDefinition
+	tasks     []*taskDefinition
+	actors    []*ActorDef
+	queries   []*handlerDefinition
+	updates   []*handlerDefinition
+}
+
+func (r *registry) addWorkflow(d *workflowDefinition) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.workflows = append(r.workflows, d)
+}
+
+func (r *registry) addTask(d *taskDefinition) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tasks = append(r.tasks, d)
+}
+
+func (r *registry) addActor(d *ActorDef) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.actors = append(r.actors, d)
+}
+
+func (r *registry) all() ([]*workflowDefinition, []*taskDefinition, []*ActorDef) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.workflows), slices.Clone(r.tasks), slices.Clone(r.actors)
+}
+
+func (r *registry) addHandler(list *[]*handlerDefinition, d *handlerDefinition) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	*list = append(*list, d)
+}
+
+func (r *registry) handlers() (queries, updates []*handlerDefinition) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append(queries, r.queries...), append(updates, r.updates...)
 }

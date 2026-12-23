@@ -1,4 +1,4 @@
-package orcher
+package tests
 
 import (
 	"context"
@@ -6,15 +6,17 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	orcher "github.com/orcher-io/sdk-go"
 )
 
 // The library's clock and the context's race most when the machine is busy.
 func TestADeadlineIsTheContextsOnAnEngine(t *testing.T) {
-	client, err := NewClient(t.Context(), ClientConfig{ServerURL: engineServer(t)})
+	client, err := orcher.NewClient(t.Context(), orcher.ClientConfig{ServerURL: engineServer(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle, err := client.StartWorkflow(t.Context(), engineConfirm, order{}, StartWorkflowOptions{TaskQueue: "nobody-" + newUUID()})
+	handle, err := client.StartWorkflow(t.Context(), engineConfirm, order{}, orcher.StartWorkflowOptions{TaskQueue: "nobody-" + unique()})
 	if err != nil {
 		t.Fatal(err)
 	}

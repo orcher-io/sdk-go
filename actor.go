@@ -14,6 +14,7 @@ import (
 	"github.com/orcher-io/sdk-go/internal/proto/client"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // ActorDef is an actor: a kind of thing that has a key and state of its own,
@@ -51,7 +52,7 @@ type operationDefinition struct {
 //			return len(items), ctx.State().Set("items", items)
 //		})
 func Actor(name string) *ActorDef {
-	d := &ActorDef{name: name, site: callSite()}
+	d := &ActorDef{name: name, site: runtime.CallSite()}
 	definitions.addActor(d)
 	return d
 }
@@ -83,7 +84,7 @@ func (o *OperationDef[I, O]) Name() string { return o.definition.name }
 // and then change it. With a nil function the operation is one that another
 // program runs, in Go or not.
 func (a *ActorDef) Operation[I, O any](name string, f func(ActorContext, I) (O, error)) *OperationDef[I, O] {
-	d := &operationDefinition{actor: a, name: name, site: callSite(), mode: host.ActorMode_ACTOR_MODE_EXCLUSIVE}
+	d := &operationDefinition{actor: a, name: name, site: runtime.CallSite(), mode: host.ActorMode_ACTOR_MODE_EXCLUSIVE}
 	if f != nil {
 		d.run = operationRunner(a.name+"."+name, func(ctx SharedActorContext, input I) (O, error) {
 			return f(ActorContext(ctx), input)
@@ -96,7 +97,7 @@ func (a *ActorDef) Operation[I, O any](name string, f func(ActorContext, I) (O, 
 // SharedOperation defines an operation that only reads its actor's state, and
 // so may run at the same time as others like it.
 func (a *ActorDef) SharedOperation[I, O any](name string, f func(SharedActorContext, I) (O, error)) *OperationDef[I, O] {
-	d := &operationDefinition{actor: a, name: name, site: callSite(), mode: host.ActorMode_ACTOR_MODE_SHARED}
+	d := &operationDefinition{actor: a, name: name, site: runtime.CallSite(), mode: host.ActorMode_ACTOR_MODE_SHARED}
 	if f != nil {
 		d.run = operationRunner(a.name+"."+name, f)
 	}
@@ -215,7 +216,7 @@ func access(key string, make func([]byte) ([]byte, error), call, answer proto.Me
 		data, err = make(data)
 	}
 	if err != nil {
-		return named("the actor's state", key, coreFailure(err))
+		return runtime.Named("the actor's state", key, coreFailure(err))
 	}
 	return proto.Unmarshal(data, answer)
 }
@@ -232,8 +233,8 @@ func (s *ReadState) Get[T any](key string) (value T, found bool, err error) {
 	if err != nil || len(entry.GetValue()) == 0 {
 		return value, false, err
 	}
-	if value, err = decode[T](entry.GetValue()); err != nil {
-		return value, true, named("the actor's state", key, err)
+	if value, err = runtime.Decode[T](entry.GetValue()); err != nil {
+		return value, true, runtime.Named("the actor's state", key, err)
 	}
 	return value, true, nil
 }
@@ -257,9 +258,9 @@ type State struct{ ReadState }
 
 // Set keeps a value under key.
 func (s *State) Set(key string, value any) error {
-	data, err := encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
-		return named("the actor's state", key, err)
+		return runtime.Named("the actor's state", key, err)
 	}
 	return access(key, s.call.host.SetState, &host.SetState{Scope: s.scope(), StateKey: key, Value: data}, &host.StateWritten{})
 }
@@ -338,13 +339,13 @@ func (r *actorsRunner) run(ctx context.Context, operation *host.ActorOperation) 
 		log: r.log.With("actor", operation.GetActorName(), "key", operation.GetKey(),
 			"operation", operation.GetOperation(), "execution_id", operation.GetExecutionId()),
 	}
-	value, err := guarded("operation", call.log, func() ([]byte, error) {
+	value, err := runtime.Guarded("operation", call.log, func() ([]byte, error) {
 		return d.run(call, operation.GetPayload().GetData(), r.within)
 	})
 	if err != nil {
 		result.Result = &host.ActorResult_Failure{Failure: failureOf(err)}
 	} else {
-		result.Result = &host.ActorResult_Value{Value: payloadOf(value)}
+		result.Result = &host.ActorResult_Value{Value: runtime.Payload(value)}
 	}
 	return result
 }
@@ -377,9 +378,9 @@ func (a *ActorRef) Invoke[I, O any](ctx context.Context, operation *OperationDef
 	if err != nil {
 		return zero, err
 	}
-	result, err := decode[O](data)
+	result, err := runtime.Decode[O](data)
 	if err != nil {
-		return zero, named("the result of operation", name, err)
+		return zero, runtime.Named("the result of operation", name, err)
 	}
 	return result, nil
 }
@@ -395,9 +396,9 @@ func (a *ActorRef) invoke(ctx context.Context, operation *operationDefinition, n
 	if operation.actor != a.actor {
 		return nil, fmt.Errorf("orcher: operation %q is of actor %q, not %q", operation.name, operation.actor.name, a.actor.name)
 	}
-	data, err := encode(input)
+	data, err := runtime.Encode(input)
 	if err != nil {
-		return nil, named("the input of operation", name, err)
+		return nil, runtime.Named("the input of operation", name, err)
 	}
 	invoke := &client.InvokeActor{ActorName: a.actor.name, Key: a.key, Operation: operation.name, Payload: data, OperationTimeout: timeLeft(ctx)}
 	answer, err := a.client.call(ctx, "", &client.ClientCall{Call: &client.ClientCall_InvokeActor{InvokeActor: invoke}})

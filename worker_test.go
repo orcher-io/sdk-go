@@ -3,6 +3,7 @@ package orcher
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"runtime"
 	"strings"
@@ -193,3 +194,7 @@ func TestAHeartbeatCanStopATask(t *testing.T) {
 		t.Errorf("sent %v", h.heartbeats)
 	}
 }
+
+type empty struct{}
+
+var quiet = slog.New(slog.DiscardHandler)

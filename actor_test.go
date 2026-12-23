@@ -12,6 +12,7 @@ import (
 
 	"github.com/orcher-io/sdk-go/internal/proto/client"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // fakeState is an actor's state, kept here.
@@ -109,7 +110,7 @@ func TestAnOperationWorksOnItsActor(t *testing.T) {
 	runner := newActorsRunner([]*ActorDef{cart}, state, quiet)
 	do := func(operation, input string) string {
 		result := runner.run(t.Context(), &host.ActorOperation{
-			OperationId: "op", ExecutionId: "run", ActorName: "cart", Key: "user-1", Operation: operation, Payload: payloadOf([]byte(input)),
+			OperationId: "op", ExecutionId: "run", ActorName: "cart", Key: "user-1", Operation: operation, Payload: runtime.Payload([]byte(input)),
 		})
 		if result.OperationId != "op" || result.ExecutionId != "run" {
 			t.Errorf("%s was handed back as %v", operation, result)
@@ -189,7 +190,7 @@ func TestATaskWritesAStream(t *testing.T) {
 		t.Errorf("got %v", outcome)
 	}
 	if len(h.appends) != 1 || string(h.appends[0].GetTaskToken()) != "token" ||
-		len(h.appends[0].Chunks) != 1 || !proto.Equal(h.appends[0].Chunks[0], &host.StreamChunk{Stream: "tokens", Data: payloadOf([]byte(`"Good"`))}) {
+		len(h.appends[0].Chunks) != 1 || !proto.Equal(h.appends[0].Chunks[0], &host.StreamChunk{Stream: "tokens", Data: runtime.Payload([]byte(`"Good"`))}) {
 		t.Errorf("it wrote %v", h.appends)
 	}
 }

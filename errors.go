@@ -12,13 +12,14 @@ import (
 	"github.com/orcher-io/sdk-go/internal/core"
 	"github.com/orcher-io/sdk-go/internal/proto/client"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // ErrWorkflowCanceled is what a workflow's wait returns when the workflow has
 // been asked to cancel. It is returned once, by the first wait after the
 // request; every later call works as usual, so the workflow can clean up. A
 // workflow that then returns it ends as cancelled.
-var ErrWorkflowCanceled = errors.New("workflow was canceled")
+var ErrWorkflowCanceled = runtime.ErrCanceled
 
 // ErrTaskCanceled is the cause of a task's context ending because the engine
 // asked the task to stop. See context.Cause.
@@ -141,14 +142,6 @@ type StepFailedError struct {
 func (e *StepFailedError) Error() string {
 	return fmt.Sprintf("step %q failed: %s", e.StepName, e.Reason)
 }
-
-// panicked is the failure of user code that panicked.
-type panicked struct {
-	what  string
-	value any
-}
-
-func (e *panicked) Error() string { return fmt.Sprintf("%s panicked: %v", e.what, e.value) }
 
 // failureOf is err as the protocols carry it.
 func failureOf(err error) *kernel.Failure {

@@ -27,6 +27,7 @@ import (
 	orcher "github.com/orcher-io/sdk-go"
 	"github.com/orcher-io/sdk-go/internal/bridge"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // TestWorkflowEnvironment runs workflows in memory. Tasks do not run: each one
@@ -164,7 +165,7 @@ func (e *TestWorkflowEnvironment) StartWorkflow[I, O any](workflow *orcher.Workf
 	if !bridge.Runs(workflow) {
 		return nil, fmt.Errorf("orchertest: workflow %q has no function here: another program runs it", workflow.Name())
 	}
-	data, err := bridge.Encode(input)
+	data, err := runtime.Encode(input)
 	if err != nil {
 		return nil, fmt.Errorf("orchertest: the input of workflow %q: %w", workflow.Name(), err)
 	}
@@ -258,7 +259,7 @@ func (h *TestWorkflowHandle[O]) Status() orcher.WorkflowStatus {
 
 // SendEvent sends the workflow an event and runs it until it waits again.
 func (h *TestWorkflowHandle[O]) SendEvent(eventName string, value any) error {
-	data, err := bridge.Encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
 		return fmt.Errorf("orchertest: the event %q: %w", eventName, err)
 	}
@@ -277,7 +278,7 @@ func (h *TestWorkflowHandle[O]) over(what string) error {
 // Query asks the workflow a question.
 func (h *TestWorkflowHandle[O]) Query[A, R any](query *orcher.QueryDef[A, R], args A) (R, error) {
 	var zero R
-	data, err := bridge.Encode(args)
+	data, err := runtime.Encode(args)
 	if err != nil {
 		return zero, fmt.Errorf("orchertest: the argument of query %q: %w", query.Name(), err)
 	}
@@ -296,7 +297,7 @@ func (h *TestWorkflowHandle[O]) Query[A, R any](query *orcher.QueryDef[A, R], ar
 // returned.
 func (h *TestWorkflowHandle[O]) Update[A, R any](update *orcher.UpdateDef[A, R], args A) (R, error) {
 	var zero R
-	data, err := bridge.Encode(args)
+	data, err := runtime.Encode(args)
 	if err != nil {
 		return zero, fmt.Errorf("orchertest: the argument of update %q: %w", update.Name(), err)
 	}

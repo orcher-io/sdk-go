@@ -14,6 +14,7 @@ import (
 	"github.com/orcher-io/sdk-go/internal/bridge"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // TestTaskContext makes the context to test a task with:
@@ -85,7 +86,7 @@ func (c *TestTaskContext) Build() (orcher.TaskContext, *TaskProbe) {
 // with the context.
 func RunTask[I, O any](ctx orcher.TaskContext, task *orcher.TaskDef[I, O], input I) (O, error) {
 	var zero O
-	data, err := bridge.Encode(input)
+	data, err := runtime.Encode(input)
 	if err != nil {
 		return zero, fmt.Errorf("orchertest: the input of task %q: %w", task.Name(), err)
 	}
