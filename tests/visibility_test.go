@@ -1,4 +1,4 @@
-package orcher
+package tests
 
 import (
 	"context"
@@ -6,9 +6,11 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	orcher "github.com/orcher-io/sdk-go"
 )
 
-var engineIdles = Workflow("engine-idles", func(ctx *WorkflowContext, _ empty) (string, error) {
+var engineIdles = orcher.Workflow("engine-idles", func(ctx *orcher.WorkflowContext, _ empty) (string, error) {
 	if err := ctx.Sleep(300 * time.Millisecond); err != nil {
 		return "", err
 	}
@@ -17,25 +19,25 @@ var engineIdles = Workflow("engine-idles", func(ctx *WorkflowContext, _ empty) (
 
 func TestLookingAtWorkflowsOnAnEngine(t *testing.T) {
 	server := engineServer(t)
-	queue := "go-" + newUUID()
+	queue := "go-" + unique()
 	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()
-	runWorker(t, ctx, NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Workflows(engineIdles))
-	client, err := NewClient(ctx, ClientConfig{ServerURL: server})
+	runWorker(t, ctx, orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Workflows(engineIdles))
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: server})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ids []string
-	var last *WorkflowHandle[string]
+	var last *orcher.WorkflowHandle[string]
 	for range 3 {
-		last, err = client.StartWorkflow(ctx, engineIdles, empty{}, StartWorkflowOptions{TaskQueue: queue})
+		last, err = client.StartWorkflow(ctx, engineIdles, empty{}, orcher.StartWorkflowOptions{TaskQueue: queue})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, last.WorkflowID())
 	}
 
-	var d *WorkflowDescription
+	var d *orcher.WorkflowDescription
 	for d == nil || d.StartTime.IsZero() { // it is, until a worker has it
 		if d, err = last.Describe(ctx); err != nil {
 			t.Fatal(err)
@@ -43,13 +45,13 @@ func TestLookingAtWorkflowsOnAnEngine(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if d.WorkflowID != last.WorkflowID() || d.RunID != last.RunID() || d.WorkflowType != "engine-idles" || d.TaskQueue != queue ||
-		d.Status != StatusRunning || time.Since(d.StartTime).Abs() > time.Minute || !d.CloseTime.IsZero() {
+		d.Status != orcher.StatusRunning || time.Since(d.StartTime).Abs() > time.Minute || !d.CloseTime.IsZero() {
 		t.Errorf("it is described as %+v", d)
 	}
 
 	// Two of a page, then the last.
 	var listed []string
-	options := ListWorkflowsOptions{TaskQueue: queue, WorkflowType: "engine-idles", Statuses: []WorkflowStatus{StatusRunning}, Order: StartTimeDescending, PageSize: 2}
+	options := orcher.ListWorkflowsOptions{TaskQueue: queue, WorkflowType: "engine-idles", Statuses: []orcher.WorkflowStatus{orcher.StatusRunning}, Order: orcher.StartTimeDescending, PageSize: 2}
 	for range 5 {
 		page, err := client.ListWorkflows(ctx, options)
 		if err != nil {
@@ -84,12 +86,12 @@ func TestLookingAtWorkflowsOnAnEngine(t *testing.T) {
 	if got, err := again.Result(ctx); err != nil || got == "" {
 		t.Errorf("after the reset: %q, %v", got, err)
 	}
-	if _, err := client.SearchWorkflows(ctx, `workflow_type = "engine-idles"`, SearchWorkflowsOptions{PageSize: 1}); err != nil {
+	if _, err := client.SearchWorkflows(ctx, `workflow_type = "engine-idles"`, orcher.SearchWorkflowsOptions{PageSize: 1}); err != nil {
 		t.Errorf("a search: %v", err)
 	}
 	missing := client.GetWorkflowHandle(engineIdles, "missing-"+queue)
 	_, err = missing.Describe(ctx)
-	if failed, ok := errors.AsType[*WorkflowError](err); !ok || failed.Code != CodeWorkflowNotFound {
+	if failed, ok := errors.AsType[*orcher.WorkflowError](err); !ok || failed.Code != orcher.CodeWorkflowNotFound {
 		t.Errorf("a workflow that does not exist: %v", err)
 	}
 }

@@ -1,75 +1,58 @@
-package orcher
+package runtime
 
 import (
 	"fmt"
 	"log/slog"
-	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
 )
 
-// stuckAfter is how long workflow code may run without waiting. Code past it
-// is taken to be blocked on something that Orcher does not know about.
-const stuckAfter = 10 * time.Second
+// Workflow runs the code of a workflow on its encoded input.
+type Workflow func(r *Run, input []byte) ([]byte, error)
 
-// workflowRunner runs workflow activations.
-type workflowRunner struct {
-	workflows map[string]*workflowDefinition
-	// queryHandlers and updateHandlers answer those of every workflow.
-	queryHandlers, updateHandlers map[string]*handlerDefinition
-	log                           *slog.Logger
-	within                        []around[*WorkflowContext]
-	// pluginTasks is the tasks that plugins gave the worker, by name, whose
-	// options take the place of those of their definitions.
-	pluginTasks map[string]*taskDefinition
-	// checkpoint hands over an activation's progress; nil keeps it.
-	checkpoint func(*kernel.RunActivationResult)
-	stuckAfter time.Duration
-	// observe is shown each run once its code has gone as far as it can.
-	observe func(*run)
-	// stepID names steps. It is sdk-core's rule except in the test that
+// Runner runs workflow activations. Its fields are set before it runs any.
+type Runner struct {
+	// Workflows is the workflows it runs, by name.
+	Workflows map[string]Workflow
+	// Queries and Updates answer those of every workflow, by name.
+	Queries, Updates map[string]Handler
+	// Failure is an error of the code as the engine is told it.
+	Failure func(error) *kernel.Failure
+	Log     *slog.Logger
+	// Checkpoint hands over an activation's progress; nil keeps it.
+	Checkpoint func(*kernel.RunActivationResult)
+	// StuckAfter is how long workflow code may run without waiting. Code past
+	// it is taken to be blocked on something that Orcher does not know about.
+	StuckAfter time.Duration
+	// Observe is shown each run once its code has gone as far as it can.
+	Observe func(*Run)
+	// StepID names steps. It is sdk-core's rule except in the test that
 	// replays runs recorded before that rule existed.
-	stepID func(kind stepKind, sequence uint64, name string) string
-	// childID is the workflow id of a child the code does not name, by the
+	StepID func(kind StepKind, sequence uint64, name string) string
+	// ChildID is the workflow id of a child the code does not name, by the
 	// same rule.
-	childID func(r *run, sequence uint64) string
-	// anyScheme runs those recorded runs, which have no lineage or seed.
-	anyScheme bool
+	ChildID func(r *Run, sequence uint64) string
+	// AnyScheme runs those recorded runs, which have no lineage or seed.
+	AnyScheme bool
 
 	mu sync.Mutex
 	// held is the runs whose code waits here between activations, by run id.
-	held map[string]*run
+	held map[string]*Run
 }
 
-func newWorkflowRunner(workflows []*workflowDefinition, log *slog.Logger) *workflowRunner {
-	w := &workflowRunner{
-		workflows:  make(map[string]*workflowDefinition, len(workflows)),
-		log:        log,
-		stuckAfter: stuckAfter,
-		stepID:     kernelStepID,
-		childID:    kernelChildID,
-		held:       make(map[string]*run),
+// NewRunner is a runner of workflows that names steps as sdk-core does.
+func NewRunner(workflows map[string]Workflow, failure func(error) *kernel.Failure, log *slog.Logger) *Runner {
+	return &Runner{
+		Workflows:  workflows,
+		Failure:    failure,
+		Log:        log,
+		StuckAfter: 10 * time.Second,
+		StepID:     kernelStepID,
+		ChildID:    kernelChildID,
+		held:       make(map[string]*Run),
 	}
-	for _, d := range workflows {
-		w.workflows[d.name] = d
-	}
-	return w
-}
-
-// handlers has the runner answer the queries and updates given, for every
-// workflow.
-func (w *workflowRunner) handlers(queries, updates []*handlerDefinition) *workflowRunner {
-	w.queryHandlers = make(map[string]*handlerDefinition, len(queries))
-	for _, d := range queries {
-		w.queryHandlers[d.name] = d
-	}
-	w.updateHandlers = make(map[string]*handlerDefinition, len(updates))
-	for _, d := range updates {
-		w.updateHandlers[d.name] = d
-	}
-	return w
 }
 
 // protocolError is an activation that could not be processed. It never fails
@@ -91,8 +74,8 @@ func (e *protocolError) answer(a *kernel.RunActivation) *kernel.RunActivationRes
 	}
 }
 
-// answer runs an activation.
-func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationResult {
+// Answer runs an activation.
+func (w *Runner) Answer(a *kernel.RunActivation) *kernel.RunActivationResult {
 	for _, id := range a.GetReleaseRuns() {
 		if r := w.take(id); r != nil {
 			r.drop()
@@ -117,7 +100,7 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 			if !returned {
 				// runtime.Goexit, which testing.T.FailNow calls, ends this
 				// goroutine too.
-				r.fail(&panicked{what: "workflow", value: "it called runtime.Goexit"})
+				r.fail(&Panicked{What: "workflow", Value: "it called runtime.Goexit"})
 			}
 		}()
 		r.advance()
@@ -132,8 +115,8 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 		}()
 		message := fmt.Sprintf("workflow %q ran for %v without waiting for anything Orcher knows about. "+
 			"It may be blocked on a channel, a lock or a call that belongs in a task, in ctx.Execute or in ctx.Go",
-			r.ref.GetWorkflowType(), w.stuckAfter)
-		w.log.Error(message, "workflow_id", r.ref.GetWorkflowId(), "run_id", r.ref.GetRunId())
+			r.ref.GetWorkflowType(), w.StuckAfter)
+		w.Log.Error(message, "workflow_id", r.ref.GetWorkflowId(), "run_id", r.ref.GetRunId())
 		return (&protocolError{message: message}).answer(a)
 	}
 
@@ -141,8 +124,8 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 	// where the code has got to: a run that answers one is replayed next.
 	replayNext := len(r.updates) > 0
 	result := r.answer(a)
-	if w.observe != nil {
-		w.observe(r)
+	if w.Observe != nil {
+		w.Observe(r)
 	}
 	if a.GetHold() && !r.ended && !replayNext {
 		w.keep(r)
@@ -153,8 +136,8 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 }
 
 // watch waits for the code to give up its turn, or to have had it too long.
-func (w *workflowRunner) watch(r *run, done <-chan struct{}) (stuck bool) {
-	timer := time.NewTimer(w.stuckAfter)
+func (w *Runner) watch(r *Run, done <-chan struct{}) (stuck bool) {
+	timer := time.NewTimer(w.StuckAfter)
 	defer timer.Stop()
 	for {
 		select {
@@ -162,7 +145,7 @@ func (w *workflowRunner) watch(r *run, done <-chan struct{}) (stuck bool) {
 			return false
 		case <-timer.C:
 		}
-		left := w.stuckAfter
+		left := w.StuckAfter
 		if since := r.busySince.Load(); since != 0 {
 			left -= time.Since(time.Unix(0, since))
 		}
@@ -175,7 +158,7 @@ func (w *workflowRunner) watch(r *run, done <-chan struct{}) (stuck bool) {
 
 // runFor is the run an activation is for: the one held here when it goes on
 // from there, and otherwise a new one that runs its code from the start.
-func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
+func (w *Runner) runFor(a *kernel.RunActivation) (*Run, error) {
 	ref := a.GetRun()
 	if ref == nil {
 		return nil, &protocolError{message: "the activation names no run"}
@@ -197,8 +180,8 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 		held.drop()
 	}
 
-	d := w.workflows[ref.GetWorkflowType()]
-	if d == nil {
+	workflow := w.Workflows[ref.GetWorkflowType()]
+	if workflow == nil {
 		return nil, &protocolError{message: fmt.Sprintf("this worker has no workflow %q", ref.GetWorkflowType())}
 	}
 	var started *kernel.RunStarted
@@ -217,7 +200,7 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 		at = started.GetStartedAt().AsTime()
 	}
 	seed := started.GetRandomSeed()
-	if w.anyScheme {
+	if w.AnyScheme {
 		seed = make([]byte, 32)
 	} else if started.GetStepIds() != kernel.StepIdScheme_STEP_ID_SCHEME_KERNEL {
 		return nil, &protocolError{
@@ -228,24 +211,23 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 		return nil, &protocolError{message: fmt.Sprintf("the run's random seed is %d bytes, not 32", len(seed))}
 	}
 
-	r := &run{
+	r := &Run{
 		runner:   w,
 		ref:      ref,
 		started:  started,
-		random:   newRandom(seed),
+		random:   NewRandom(seed),
 		now:      at,
 		state:    make(map[string][]byte),
 		outcomes: make(map[string]*outcome),
-		waiting:  make(map[string][]*call),
+		waiting:  make(map[string][]*Call),
 		named:    make(map[string]bool),
 		events:   make(map[string][]*event),
 		children: make(map[string]string),
 		answers:  make(map[string]bool),
 		novel:    !replaying,
 	}
-	ctx := &WorkflowContext{r}
-	r.start(func() {
-		result, err := d.run(ctx, firstPayload(started.GetInput()), w.within)
+	r.Start(func() {
+		result, err := workflow(r, FirstPayload(started.GetInput()))
 		if !r.ended {
 			r.ended, r.result, r.failure = true, result, err
 		}
@@ -260,7 +242,7 @@ func asProtocolError(err error) *protocolError {
 	return &protocolError{message: err.Error()}
 }
 
-func (w *workflowRunner) take(id string) *run {
+func (w *Runner) take(id string) *Run {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r := w.held[id]
@@ -268,22 +250,26 @@ func (w *workflowRunner) take(id string) *run {
 	return r
 }
 
-func (w *workflowRunner) keep(r *run) {
+func (w *Runner) keep(r *Run) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.held[r.ref.GetRunId()] = r
 }
 
-// dropAll drops every run held.
-func (w *workflowRunner) dropAll() {
+// Held is how many runs wait here.
+func (w *Runner) Held() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.held)
+}
+
+// DropAll drops every run held.
+func (w *Runner) DropAll() {
 	w.mu.Lock()
 	held := w.held
-	w.held = make(map[string]*run)
+	w.held = make(map[string]*Run)
 	w.mu.Unlock()
 	for _, r := range held {
 		r.drop()
 	}
 }
-
-// stack is the running goroutine's stack, for a log.
-func stack() string { return string(debug.Stack()) }

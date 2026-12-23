@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"math/big"
+	"reflect"
 	"strconv"
 	"sync"
 	"time"
@@ -16,7 +17,124 @@ import (
 	"github.com/orcher-io/sdk-go/internal/core"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
+
+// TaskDef is a task taking an I and returning an O.
+type TaskDef[I, O any] struct{ definition *taskDefinition }
+
+// Task defines a task and registers it, so that a worker in this program runs
+// it. name is what the engine knows it by.
+//
+//	var SendConfirmation = orcher.Task("send-confirmation",
+//		func(ctx orcher.TaskContext, order Order) (string, error) {
+//			return mailer.Send(ctx, order.Email)
+//		}).Retry(3)
+//
+// A task that fails is retried as its retry policy says, so it may run more
+// than once.
+//
+// With a nil function the task is one that another program runs, in Go or not.
+func Task[I, O any](name string, f func(TaskContext, I) (O, error)) *TaskDef[I, O] {
+	d := &taskDefinition{name: name, site: runtime.CallSite()}
+	if f != nil {
+		d.run = taskRunner(name, func(_ any, ctx TaskContext, input I) (O, error) { return f(ctx, input) })
+	}
+	definitions.addTask(d)
+	return &TaskDef[I, O]{d}
+}
+
+// TaskMethod defines a task that is a method of S, for a task that needs what
+// its worker holds, such as a database. The worker is given the value to call
+// it on with Worker.RegisterTaskInstance.
+//
+//	var Charge = orcher.TaskMethod("charge", (*Payments).Charge)
+func TaskMethod[S, I, O any](name string, f func(S, TaskContext, I) (O, error)) *TaskDef[I, O] {
+	d := &taskDefinition{name: name, site: runtime.CallSite(), receiver: reflect.TypeFor[S]()}
+	if f != nil {
+		d.run = taskRunner(name, func(receiver any, ctx TaskContext, input I) (O, error) {
+			return f(receiver.(S), ctx, input)
+		})
+	}
+	definitions.addTask(d)
+	return &TaskDef[I, O]{d}
+}
+
+func taskRunner[I, O any](name string, f func(any, TaskContext, I) (O, error)) taskFunction {
+	return func(receiver any, ctx TaskContext, input []byte, within []around[TaskContext]) ([]byte, error) {
+		return invoke("task", name, ctx, input, within, func(ctx TaskContext, value I) (O, error) { return f(receiver, ctx, value) })
+	}
+}
+
+// Name is the name the engine knows the task by.
+func (t *TaskDef[I, O]) Name() string { return t.definition.name }
+
+func (t *TaskDef[I, O]) taskDefinition() *taskDefinition { return t.definition }
+
+// Retry runs the task at most attempts times, the first included.
+func (t *TaskDef[I, O]) Retry(attempts int) *TaskDef[I, O] {
+	policy := RetryPolicy{}
+	if declared := t.definition.options.retryPolicy; declared != nil {
+		policy = *declared
+	}
+	policy.MaxAttempts = attempts
+	return t.RetryPolicy(policy)
+}
+
+// RetryPolicy says how the task is retried.
+func (t *TaskDef[I, O]) RetryPolicy(policy RetryPolicy) *TaskDef[I, O] {
+	t.definition.options.retryPolicy = &policy
+	return t
+}
+
+// Timeout is how long one attempt may run. The default is five minutes.
+func (t *TaskDef[I, O]) Timeout(d time.Duration) *TaskDef[I, O] {
+	t.definition.options.timeout = d
+	return t
+}
+
+// HeartbeatTimeout is how long an attempt may go without a heartbeat from its
+// code before the engine gives up on it. By default the code need not
+// heartbeat: the worker does while the task runs.
+func (t *TaskDef[I, O]) HeartbeatTimeout(d time.Duration) *TaskDef[I, O] {
+	t.definition.options.heartbeatTimeout = d
+	return t
+}
+
+// Priority runs the task before waiting tasks of a lower priority. The
+// default is 0.
+func (t *TaskDef[I, O]) Priority(priority uint32) *TaskDef[I, O] {
+	t.definition.options.priority = priority
+	return t
+}
+
+// AnyTask is a TaskDef of any types.
+type AnyTask interface {
+	Name() string
+	taskDefinition() *taskDefinition
+}
+
+// taskDefinition is a task without its types.
+type taskDefinition struct {
+	name    string
+	site    string
+	options taskOptions
+	// receiver is the type whose method the task is; nil for a function.
+	receiver reflect.Type
+	// run is nil when the definition was given no function.
+	run taskFunction
+}
+
+// taskFunction runs a task on its receiver, if it has one, within interceptors.
+type taskFunction func(receiver any, ctx TaskContext, input []byte, within []around[TaskContext]) ([]byte, error)
+
+// taskOptions are the options a task declares, and a call can change.
+type taskOptions struct {
+	timeout          time.Duration
+	heartbeatTimeout time.Duration
+	retryPolicy      *RetryPolicy
+	priority         uint32
+}
 
 // TaskContext is the context a task runs with. It is an ordinary
 // context.Context, so whatever the task calls with it stops when the task
@@ -81,7 +199,7 @@ func (c TaskContext) Heartbeat() error { return c.sendHeartbeat(nil, false) }
 
 // HeartbeatWithDetails is Heartbeat with progress for people to see.
 func (c TaskContext) HeartbeatWithDetails(details any) error {
-	data, err := encode(details)
+	data, err := runtime.Encode(details)
 	if err != nil {
 		return fmt.Errorf("orcher: heartbeat details: %w", err)
 	}
@@ -294,8 +412,8 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 		}
 	})
 
-	result, err := guarded("task", attempt.log, func() ([]byte, error) {
-		return d.run(r.receivers[d.name], taskCtx, firstPayload(assignment.GetInput()), r.within)
+	result, err := runtime.Guarded("task", attempt.log, func() ([]byte, error) {
+		return d.run(r.receivers[d.name], taskCtx, runtime.FirstPayload(assignment.GetInput()), r.within)
 	})
 
 	attempt.mu.Lock()
@@ -308,7 +426,7 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 		outcome.Usage = usage
 	}
 	if err == nil {
-		outcome.Result = &host.TaskOutcome_Value{Value: payloadOf(result)}
+		outcome.Result = &host.TaskOutcome_Value{Value: runtime.Payload(result)}
 		return outcome
 	}
 	failure := failureOf(err)
@@ -325,35 +443,10 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 	return outcome
 }
 
-// guarded runs the function of a task or an actor's operation. A panic, or a
-// goroutine ended by runtime.Goexit, is its failure and not the worker's.
-func guarded(what string, log *slog.Logger, f func() ([]byte, error)) (result []byte, err error) {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		returned := false
-		defer func() {
-			if returned {
-				return
-			}
-			value := recover()
-			if value == nil {
-				value = "it called runtime.Goexit"
-			}
-			err = &panicked{what: what, value: value}
-			log.Error(what+" panicked", "panic", value, "stack", stack())
-		}()
-		result, err = f()
-		returned = true
-	}()
-	<-done
-	return result, err
-}
-
 func sendHeartbeat(h taskHost, token, details []byte, hasDetails bool) (bool, error) {
 	message := &host.TaskHeartbeat{Token: token}
 	if hasDetails {
-		message.Details = payloadOf(details)
+		message.Details = runtime.Payload(details)
 	}
 	data, err := proto.Marshal(message)
 	if err != nil {

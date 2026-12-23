@@ -3,51 +3,142 @@ package orcher
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // defaultTaskTimeout is how long one attempt of a task may run when neither
 // the task nor the call says.
 const defaultTaskTimeout = 5 * time.Minute
 
+// WorkflowDef is a workflow taking an I and returning an O.
+type WorkflowDef[I, O any] struct{ definition *workflowDefinition }
+
+// Workflow defines a workflow and registers it, so that a worker in this
+// program runs it. name is what the engine knows it by: runs already started
+// need it to stay the same.
+//
+//	var ConfirmOrder = orcher.Workflow("confirm-order",
+//		func(ctx *orcher.WorkflowContext, order Order) (string, error) {
+//			return ctx.ExecuteTask(SendConfirmation, order).Get()
+//		})
+//
+// The function is run again from its start to rebuild its state, so it must
+// do the same each time: anything that reads or changes the outside world
+// belongs in a task or in WorkflowContext.Execute, and time, random values
+// and concurrency come from the context.
+//
+// With a nil function the workflow is one that another program runs, in Go or
+// not, which this one starts or has as a child.
+func Workflow[I, O any](name string, f func(*WorkflowContext, I) (O, error)) *WorkflowDef[I, O] {
+	d := &workflowDefinition{name: name, site: runtime.CallSite()}
+	if f != nil {
+		d.run = func(ctx *WorkflowContext, input []byte, within []around[*WorkflowContext]) ([]byte, error) {
+			return invoke("workflow", name, ctx, input, within, f)
+		}
+	}
+	definitions.addWorkflow(d)
+	return &WorkflowDef[I, O]{d}
+}
+
+// Name is the name the engine knows the workflow by.
+func (w *WorkflowDef[I, O]) Name() string { return w.definition.name }
+
+func (w *WorkflowDef[I, O]) workflowDefinition() *workflowDefinition { return w.definition }
+
+// AnyWorkflow is a WorkflowDef of any types.
+type AnyWorkflow interface {
+	Name() string
+	workflowDefinition() *workflowDefinition
+}
+
+// workflowDefinition is a workflow without its types.
+type workflowDefinition struct {
+	name string
+	// site is the file and line of the definition, for messages.
+	site string
+	// run is nil when the definition was given no function.
+	run func(ctx *WorkflowContext, input []byte, within []around[*WorkflowContext]) ([]byte, error)
+}
+
+// workflowSetup is what a worker's workflows share.
+type workflowSetup struct {
+	within []around[*WorkflowContext]
+	// pluginTasks is the tasks that plugins gave the worker, by name, whose
+	// options take the place of those of their definitions.
+	pluginTasks map[string]*taskDefinition
+}
+
+// newWorkflowRunner is what runs these workflows and answers these queries and
+// updates of them.
+func newWorkflowRunner(workflows []*workflowDefinition, queries, updates []*handlerDefinition, setup workflowSetup, log *slog.Logger) *runtime.Runner {
+	contextOf := func(r *runtime.Run) *WorkflowContext { return &WorkflowContext{run: r, worker: &setup} }
+	code := make(map[string]runtime.Workflow, len(workflows))
+	for _, d := range workflows {
+		code[d.name] = func(r *runtime.Run, input []byte) ([]byte, error) {
+			result, err := d.run(contextOf(r), input, setup.within)
+			if restart, ok := errors.AsType[*RestartFreshCall](err); ok {
+				err = &runtime.Restart{Command: restart.command, Err: restart.err}
+			}
+			return result, err
+		}
+	}
+	handlers := func(definitions []*handlerDefinition) map[string]runtime.Handler {
+		all := make(map[string]runtime.Handler, len(definitions))
+		for _, d := range definitions {
+			if d.run != nil {
+				all[d.name] = func(r *runtime.Run, args []byte) ([]byte, error) { return d.run(contextOf(r), args) }
+			}
+		}
+		return all
+	}
+	runner := runtime.NewRunner(code, failureOf, log)
+	runner.Queries, runner.Updates = handlers(queries), handlers(updates)
+	return runner
+}
+
 // WorkflowContext is what a workflow does everything durable through.
 //
 // It is not a context.Context: a deadline or a cancelled context ends at a
 // moment that a replay could not repeat. It belongs to the workflow's own
 // goroutine and those started with Go.
-type WorkflowContext struct{ run *run }
+type WorkflowContext struct {
+	run    *runtime.Run
+	worker *workflowSetup
+}
 
 // WorkflowID is the workflow's id, the same for every run of it.
-func (c *WorkflowContext) WorkflowID() string { return c.run.ref.GetWorkflowId() }
+func (c *WorkflowContext) WorkflowID() string { return c.run.Ref().GetWorkflowId() }
 
 // RunID is this run's id.
-func (c *WorkflowContext) RunID() string { return c.run.ref.GetRunId() }
+func (c *WorkflowContext) RunID() string { return c.run.Ref().GetRunId() }
 
 // WorkflowType is the name the workflow is defined under.
-func (c *WorkflowContext) WorkflowType() string { return c.run.ref.GetWorkflowType() }
+func (c *WorkflowContext) WorkflowType() string { return c.run.Ref().GetWorkflowType() }
 
 // TaskQueue is the queue the workflow runs on.
-func (c *WorkflowContext) TaskQueue() string { return c.run.ref.GetTaskQueue() }
+func (c *WorkflowContext) TaskQueue() string { return c.run.Ref().GetTaskQueue() }
 
 // Namespace is the namespace the workflow runs in.
-func (c *WorkflowContext) Namespace() string { return c.run.ref.GetNamespace() }
+func (c *WorkflowContext) Namespace() string { return c.run.Ref().GetNamespace() }
 
 // Attempt is which attempt of the workflow this is, from 1.
-func (c *WorkflowContext) Attempt() int { return int(max(c.run.started.GetAttempt(), 1)) }
+func (c *WorkflowContext) Attempt() int { return c.run.Attempt() }
 
 // IsReplaying says whether the code is repeating what an earlier activation of
 // the run already did. It is for not logging or counting twice. An effect must
 // not depend on it: that belongs in a task or in Execute, which run once
 // however often the code is replayed.
-func (c *WorkflowContext) IsReplaying() bool { return !c.run.novel }
+func (c *WorkflowContext) IsReplaying() bool { return c.run.Replaying() }
 
 // IsCancelRequested says whether the workflow has learned that it was asked
 // to cancel: a wait returned ErrWorkflowCanceled.
-func (c *WorkflowContext) IsCancelRequested() bool { return c.run.cancelDelivered }
+func (c *WorkflowContext) IsCancelRequested() bool { return c.run.CancelDelivered() }
 
 // TaskCall is a task that the workflow called. Options are chained on it, and
 // Get waits for its result:
@@ -57,7 +148,7 @@ func (c *WorkflowContext) IsCancelRequested() bool { return c.run.cancelDelivere
 // Tasks called before either Get run at the same time. The options are fixed
 // once the workflow next waits, or runs a function with Execute.
 type TaskCall[O any] struct {
-	call *call
+	call *runtime.Call
 	task *kernel.RunTask
 	name string
 	err  error
@@ -69,17 +160,17 @@ type TaskCall[O any] struct {
 func (c *WorkflowContext) ExecuteTask[I, O any](task *TaskDef[I, O], input I) *TaskCall[O] {
 	d := task.definition
 	t := &TaskCall[O]{name: d.name}
-	if t.err = c.run.usable(); t.err != nil {
+	if t.err = c.run.Usable(); t.err != nil {
 		return t
 	}
-	if given := c.run.runner.pluginTasks[d.name]; given != nil {
+	if given := c.worker.pluginTasks[d.name]; given != nil {
 		d = given
 	}
 	t.task = &kernel.RunTask{
 		TaskType:         d.name,
 		TaskQueue:        c.TaskQueue(),
 		AttemptTimeout:   durationpb.New(defaultTaskTimeout),
-		HeartbeatTimeout: optionalDuration(d.options.heartbeatTimeout),
+		HeartbeatTimeout: runtime.OptionalDuration(d.options.heartbeatTimeout),
 		Priority:         d.options.priority,
 	}
 	if d.options.timeout > 0 {
@@ -90,7 +181,7 @@ func (c *WorkflowContext) ExecuteTask[I, O any](task *TaskDef[I, O], input I) *T
 		policy = *declared
 	}
 	t.task.RetryPolicy = policy.kernel()
-	t.call = c.run.issue(stepTask, d.name, func(satisfied bool) *kernel.Command {
+	t.call = c.run.Issue(runtime.StepTask, d.name, func(satisfied bool) *kernel.Command {
 		if t.invalid {
 			return nil
 		}
@@ -100,14 +191,14 @@ func (c *WorkflowContext) ExecuteTask[I, O any](task *TaskDef[I, O], input I) *T
 		}
 		return &kernel.Command{What: &kernel.Command_RunTask{RunTask: what}}
 	})
-	if !t.call.answered() {
+	if !t.call.Answered() {
 		// Now, since the workflow may change what input points to.
-		data, err := encode(input)
+		data, err := runtime.Encode(input)
 		if err != nil {
-			t.err, t.invalid = named("the input of task", d.name, err), true
+			t.err, t.invalid = runtime.Named("the input of task", d.name, err), true
 			return t
 		}
-		t.task.Input = []*kernel.Payload{payloadOf(data)}
+		t.task.Input = []*kernel.Payload{runtime.Payload(data)}
 	}
 	return t
 }
@@ -117,12 +208,12 @@ func (t *TaskCall[O]) option(name string, change func(*kernel.RunTask) error) *T
 	if t.err != nil {
 		return t
 	}
-	if t.call.sealed {
+	if t.call.Sealed() {
 		t.err = fmt.Errorf("orcher: task %q: %s was set after the task was sent; chain options onto ExecuteTask", t.name, name)
 		return t
 	}
 	if err := change(t.task); err != nil {
-		t.err, t.invalid = named("task", t.name, err), true
+		t.err, t.invalid = runtime.Named("task", t.name, err), true
 	}
 	return t
 }
@@ -191,14 +282,14 @@ func (t *TaskCall[O]) RetryPolicy(policy RetryPolicy) *TaskCall[O] {
 // Header sends a value with the task, beside its input.
 func (t *TaskCall[O]) Header(name string, value any) *TaskCall[O] {
 	return t.option("Header", func(task *kernel.RunTask) error {
-		data, err := encode(value)
+		data, err := runtime.Encode(value)
 		if err != nil {
 			return fmt.Errorf("header %q: %w", name, err)
 		}
 		if task.Headers == nil {
 			task.Headers = make(map[string]*kernel.Payload)
 		}
-		task.Headers[name] = payloadOf(data)
+		task.Headers[name] = runtime.Payload(data)
 		return nil
 	})
 }
@@ -210,10 +301,10 @@ func (t *TaskCall[O]) Get() (O, error) {
 	if t.err != nil {
 		return zero, t.err
 	}
-	if err := t.call.wait(); err != nil {
+	if err := t.call.Wait(); err != nil {
 		return zero, err
 	}
-	how := t.call.outcome.outcome
+	how := t.call.Outcome()
 	if failure := how.GetFailure(); failure != nil {
 		return zero, &TaskFailedError{
 			TaskType:  t.name,
@@ -223,9 +314,9 @@ func (t *TaskCall[O]) Get() (O, error) {
 			Code:      failureCode(failure.GetCode(), how.GetEnd()),
 		}
 	}
-	result, err := decode[O](how.GetValue().GetData())
+	result, err := runtime.Decode[O](how.GetValue().GetData())
 	if err != nil {
-		return zero, named("the result of task", t.name, err)
+		return zero, runtime.Named("the result of task", t.name, err)
 	}
 	return result, nil
 }
@@ -233,15 +324,15 @@ func (t *TaskCall[O]) Get() (O, error) {
 // Sleep waits for d. The engine keeps the time, so the wait outlives this
 // worker.
 func (c *WorkflowContext) Sleep(d time.Duration) error {
-	if err := c.run.usable(); err != nil {
+	if err := c.run.Usable(); err != nil {
 		return err
 	}
 	if d < 0 {
 		return fmt.Errorf("orcher: Sleep(%v): the duration is negative", d)
 	}
-	return c.run.issue(stepTimer, "timer", func(bool) *kernel.Command {
+	return c.run.Issue(runtime.StepTimer, "timer", func(bool) *kernel.Command {
 		return &kernel.Command{What: &kernel.Command_StartTimer{StartTimer: &kernel.StartTimer{Duration: durationpb.New(d)}}}
-	}).wait()
+	}).Wait()
 }
 
 // Execute runs f once and records what it returned, so that a replay reads
@@ -253,18 +344,18 @@ func (c *WorkflowContext) Sleep(d time.Duration) error {
 func (c *WorkflowContext) Execute[O any](stepName string, f func() (O, error)) (O, error) {
 	var zero O
 	r := c.run
-	if err := r.usable(); err != nil {
+	if err := r.Usable(); err != nil {
 		return zero, err
 	}
 	if stepName == "" {
 		return zero, errors.New("orcher: Execute needs a step name")
 	}
-	how := r.recordValue(stepName, nil, func() ([]byte, error) {
+	how := r.RecordValue(stepName, nil, func() ([]byte, error) {
 		value, err := f()
 		if err != nil {
 			return nil, err
 		}
-		data, err := encode(value)
+		data, err := runtime.Encode(value)
 		if err != nil {
 			err = fmt.Errorf("the value cannot be recorded: %w", err)
 		}
@@ -273,57 +364,16 @@ func (c *WorkflowContext) Execute[O any](stepName string, f func() (O, error)) (
 	if failure := how.GetFailure(); failure != nil {
 		return zero, &StepFailedError{StepName: stepName, Reason: failure.GetMessage(), ErrorType: failure.GetErrorType()}
 	}
-	value, err := decode[O](how.GetValue().GetData())
+	value, err := runtime.Decode[O](how.GetValue().GetData())
 	if err != nil {
-		return zero, named("the value of step", stepName, err)
+		return zero, runtime.Named("the value of step", stepName, err)
 	}
 	return value, nil
 }
 
-// recordValue runs f, records what it returned and returns that, or returns
-// what history recorded and does not run f. The engine is to do also, if it
-// is set, once: when the value is recorded.
-func (r *run) recordValue(stepName string, also *kernel.Command, f func() ([]byte, error)) *kernel.Outcome {
-	var how *kernel.Outcome
-	call := r.issue(stepValue, stepName, func(satisfied bool) *kernel.Command {
-		if how == nil {
-			return nil // its function is running or did not run
-		}
-		record := &kernel.RecordValue{}
-		if !satisfied {
-			record.Outcome = how
-		}
-		return &kernel.Command{What: &kernel.Command_RecordValue{RecordValue: record}}
-	})
-	if recorded := r.outcomes[call.key()]; recorded != nil {
-		how = recorded.outcome
-		return how
-	}
-	if r.verify {
-		// A release check runs nothing its history does not hold.
-		r.park(func() bool { return false })
-	}
-	since := r.busySince.Swap(0)
-	data, err := f()
-	r.busySince.Store(max(since, time.Now().UnixNano()))
-	how = &kernel.Outcome{Attempts: 1}
-	if err == nil {
-		how.End = kernel.End_END_COMPLETED
-		how.Result = &kernel.Outcome_Value{Value: payloadOf(data)}
-	} else {
-		how.End = kernel.End_END_FAILED
-		how.Result = &kernel.Outcome_Failure{Failure: failureOf(err)}
-	}
-	call.also = also
-	if also == nil {
-		r.checkpoint()
-	}
-	return how
-}
-
 // Future is the result of a function started with WorkflowContext.Go.
 type Future[T any] struct {
-	run   *run
+	run   *runtime.Run
 	value T
 	err   error
 	done  bool
@@ -337,11 +387,11 @@ type Future[T any] struct {
 // The workflow ends when its own function returns, whether or not f has.
 func (c *WorkflowContext) Go[T any](f func(*WorkflowContext) (T, error)) *Future[T] {
 	future := &Future[T]{run: c.run}
-	if err := c.run.usable(); err != nil {
+	if err := c.run.Usable(); err != nil {
 		future.err, future.done = err, true
 		return future
 	}
-	c.run.start(func() {
+	c.run.Start(func() {
 		future.value, future.err = f(c)
 		future.done = true
 	})
@@ -351,11 +401,11 @@ func (c *WorkflowContext) Go[T any](f func(*WorkflowContext) (T, error)) *Future
 // Get waits for the function to return, and returns what it did.
 func (f *Future[T]) Get() (T, error) {
 	if !f.done {
-		if err := f.run.usable(); err != nil {
+		if err := f.run.Usable(); err != nil {
 			var zero T
 			return zero, err
 		}
-		f.run.park(func() bool { return f.done })
+		f.run.Park(func() bool { return f.done })
 	}
 	return f.value, f.err
 }
@@ -363,31 +413,31 @@ func (f *Future[T]) Get() (T, error) {
 // SetState keeps a value under key for the rest of the run. It is rebuilt by
 // replay, so it costs no call to the engine.
 func (c *WorkflowContext) SetState(key string, value any) error {
-	if err := c.run.onTurn(); err != nil {
+	if err := c.run.OnTurn(); err != nil {
 		return err
 	}
-	if c.run.current.handler == "query" {
+	if c.run.InQuery() {
 		return errors.New("orcher: a query cannot change the workflow's state; an update can")
 	}
-	data, err := encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
-		return named("the state", key, err)
+		return runtime.Named("the state", key, err)
 	}
-	c.run.state[key] = data
+	c.run.State()[key] = data
 	return nil
 }
 
 // GetState is the value SetState kept under key, and whether there is one.
 func (c *WorkflowContext) GetState[T any](key string) (value T, found bool, err error) {
-	if err := c.run.onTurn(); err != nil {
+	if err := c.run.OnTurn(); err != nil {
 		return value, false, err
 	}
-	data, found := c.run.state[key]
+	data, found := c.run.State()[key]
 	if !found {
 		return value, false, nil
 	}
-	if value, err = decode[T](data); err != nil {
-		return value, true, named("the state", key, err)
+	if value, err = runtime.Decode[T](data); err != nil {
+		return value, true, runtime.Named("the state", key, err)
 	}
 	return value, true, nil
 }
@@ -396,19 +446,188 @@ func (c *WorkflowContext) GetState[T any](key string) (value T, found bool, err 
 func (c *WorkflowContext) Time() *WorkflowTime { return &WorkflowTime{c.run} }
 
 // WorkflowTime is a clock that a replay repeats.
-type WorkflowTime struct{ run *run }
+type WorkflowTime struct{ run *runtime.Run }
 
 // Now is when the last thing the workflow waited for happened, or when the
 // workflow started. It does not move while the code runs.
-func (t *WorkflowTime) Now() time.Time { return t.run.now }
+func (t *WorkflowTime) Now() time.Time { return t.run.Now() }
 
 // Random gives random values that a replay repeats.
-func (c *WorkflowContext) Random() *WorkflowRandom {
-	if current := c.run.current; current != nil && current.handler == "query" {
-		// A replay does not run the query, so it must not take values that
-		// the workflow would have had.
-		values := *c.run.random
-		return &values
+func (c *WorkflowContext) Random() *WorkflowRandom { return &WorkflowRandom{c.run.Random()} }
+
+// WaitForEvent waits for an event sent to the workflow under eventName, and
+// returns what was sent. Each event is taken once, the oldest first, and one
+// that came before the wait is taken at once.
+func (c *WorkflowContext) WaitForEvent[T any](eventName string) (T, error) {
+	value, _, err := waitForEvent[T](c.run, eventName, 0)
+	return value, err
+}
+
+// WaitForEventWithTimeout is WaitForEvent for at most timeout: arrived is
+// false when no event came in that time. An event that comes later is kept for
+// the next wait.
+func (c *WorkflowContext) WaitForEventWithTimeout[T any](eventName string, timeout time.Duration) (value T, arrived bool, err error) {
+	if timeout <= 0 {
+		return value, false, fmt.Errorf("orcher: event %q: a timeout must be above zero, got %v", eventName, timeout)
 	}
-	return c.run.random
+	return waitForEvent[T](c.run, eventName, timeout)
+}
+
+func waitForEvent[T any](r *runtime.Run, name string, timeout time.Duration) (value T, arrived bool, err error) {
+	if err := r.Usable(); err != nil {
+		return value, false, err
+	}
+	payload, arrived, err := r.WaitForEvent(name, timeout)
+	if !arrived {
+		return value, false, err
+	}
+	if value, err = runtime.Decode[T](payload); err != nil {
+		return value, true, runtime.Named("the event", name, err)
+	}
+	return value, true, nil
+}
+
+// RestartFreshCall is a restart of the workflow, which happens when the
+// workflow returns it as its error. Options are chained on it.
+type RestartFreshCall struct {
+	command *kernel.RestartFresh
+	err     error
+}
+
+// Error says what the call is, for a program that takes it for a failure.
+func (c *RestartFreshCall) Error() string {
+	if c.err != nil {
+		return c.err.Error()
+	}
+	return "the workflow restarts with a fresh history"
+}
+
+// RestartFresh ends this run and starts the workflow again with input and an
+// empty history, under the same workflow id. A workflow that goes on for long
+// does it from time to time, since a run gets slower to replay as its history
+// grows. The workflow returns it:
+//
+//	return Report{}, ctx.RestartFresh(next)
+func (c *WorkflowContext) RestartFresh(input any) *RestartFreshCall {
+	call := &RestartFreshCall{command: &kernel.RestartFresh{}}
+	data, err := runtime.Encode(input)
+	if err != nil {
+		call.err = NewNonRetryableError("InvalidInput", fmt.Sprintf("orcher: the input to restart workflow %q with: %v", c.WorkflowType(), err))
+	}
+	call.command.Input = []*kernel.Payload{runtime.Payload(data)}
+	return call
+}
+
+func (c *RestartFreshCall) option(err error) *RestartFreshCall {
+	if c.err == nil && err != nil {
+		c.err = fmt.Errorf("orcher: RestartFresh: %w", err)
+	}
+	return c
+}
+
+// WorkflowType starts a workflow of another name in this one's place, such as
+// a new version of it. The default is this one.
+func (c *RestartFreshCall) WorkflowType(name string) *RestartFreshCall {
+	if name == "" {
+		return c.option(errors.New("the workflow type is empty"))
+	}
+	c.command.WorkflowType = name
+	return c
+}
+
+// TaskQueue is the queue the new run goes to. The default is this run's.
+func (c *RestartFreshCall) TaskQueue(queue string) *RestartFreshCall {
+	if queue == "" {
+		return c.option(errors.New("the task queue is empty"))
+	}
+	c.command.TaskQueue = queue
+	return c
+}
+
+// Timeout is how long the new run may take in all.
+func (c *RestartFreshCall) Timeout(d time.Duration) *RestartFreshCall {
+	return c.option(durationOption(d, func(d *durationpb.Duration) { c.command.ExecutionTimeout = d }))
+}
+
+// RetryPolicy says how the new run is retried. The default is this run's
+// policy.
+func (c *RestartFreshCall) RetryPolicy(policy RetryPolicy) *RestartFreshCall {
+	c.command.RetryPolicy = policy.kernel()
+	return c
+}
+
+// Patched says whether the run takes the new side of a change to the
+// workflow's code, so that runs started before the change finish as they
+// began:
+//
+//	if ctx.Patched("fraud-check") {
+//		...the new code
+//	} else {
+//		...the code as it was
+//	}
+//
+// It is false for a run whose history already went past this point without the
+// change, and true for every other. patchID is unique within the workflow.
+// Once no run from before the change is left, the old side can go.
+//
+// It panics when patchID is empty, or where the context cannot be used.
+func (c *WorkflowContext) Patched(patchID string) bool {
+	r := c.run
+	if err := r.Usable(); err != nil {
+		panic(err)
+	}
+	if patchID == "" {
+		panic("orcher: Patched needs a patch id")
+	}
+	return r.Patched(patchID)
+}
+
+// WorkflowRandom gives a workflow random values that a replay repeats. They
+// are the values sdk-core's generator gives for the same run in any language.
+type WorkflowRandom struct{ source *runtime.Random }
+
+// UUID is a random (version 4) UUID.
+func (r *WorkflowRandom) UUID() string { return r.source.UUID() }
+
+// Random is a number in [0, 1).
+func (r *WorkflowRandom) Random() float64 { return float64(r.source.Next()>>11) / (1 << 53) }
+
+// RandomRange is a number in [low, high). It panics when low is not below
+// high.
+func (r *WorkflowRandom) RandomRange(low, high int64) int64 {
+	if low >= high {
+		panic(fmt.Sprintf("orcher: RandomRange(%d, %d) is empty", low, high))
+	}
+	return low + int64(r.source.Below(uint64(high)-uint64(low)))
+}
+
+// Bool is true or false.
+func (r *WorkflowRandom) Bool() bool { return r.source.Next()>>63 == 1 }
+
+// Choose is one of items. It panics when there are none.
+func (r *WorkflowRandom) Choose[T any](items []T) T {
+	if len(items) == 0 {
+		panic("orcher: Choose has no items to choose from")
+	}
+	return items[r.source.Below(uint64(len(items)))]
+}
+
+// ChooseMultiple is count different items in a random order, or all of them
+// when there are fewer.
+func (r *WorkflowRandom) ChooseMultiple[T any](items []T, count int) []T {
+	count = max(min(count, len(items)), 0)
+	chosen := append([]T(nil), items...)
+	for i := range count {
+		j := i + int(r.source.Below(uint64(len(chosen)-i)))
+		chosen[i], chosen[j] = chosen[j], chosen[i]
+	}
+	return chosen[:count:count]
+}
+
+// Shuffle puts items in a random order.
+func (r *WorkflowRandom) Shuffle[T any](items []T) {
+	for i := len(items) - 1; i > 0; i-- {
+		j := r.source.Below(uint64(i) + 1)
+		items[i], items[j] = items[j], items[i]
+	}
 }

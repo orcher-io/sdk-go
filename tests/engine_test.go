@@ -1,4 +1,4 @@
-package orcher
+package tests
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	orcher "github.com/orcher-io/sdk-go"
 )
 
 // These tests run a worker and a client against an engine. ORCHER_TEST_SERVER
@@ -22,41 +24,43 @@ type order struct {
 
 type counter struct{ calls atomic.Int32 }
 
-func (c *counter) Count(_ TaskContext, by int) (int, error) { return int(c.calls.Add(int32(by))), nil }
+func (c *counter) Count(_ orcher.TaskContext, by int) (int, error) {
+	return int(c.calls.Add(int32(by))), nil
+}
 
 var (
-	engineSend = Task("engine-send", func(ctx TaskContext, o order) (string, error) {
+	engineSend = orcher.Task("engine-send", func(ctx orcher.TaskContext, o order) (string, error) {
 		ctx.RecordUsage(120, 40).FinishReason("stop").Cost(0.0041, "USD")
 		return "sent to " + o.Email, nil
 	}).Retry(3)
-	engineDouble = Task("engine-double", func(_ TaskContext, n int) (int, error) { return 2 * n, nil })
-	engineCount  = TaskMethod("engine-count", (*counter).Count)
-	engineFlaky  = Task("engine-flaky", func(ctx TaskContext, _ empty) (int, error) {
+	engineDouble = orcher.Task("engine-double", func(_ orcher.TaskContext, n int) (int, error) { return 2 * n, nil })
+	engineCount  = orcher.TaskMethod("engine-count", (*counter).Count)
+	engineFlaky  = orcher.Task("engine-flaky", func(ctx orcher.TaskContext, _ empty) (int, error) {
 		if ctx.Attempt() < 3 {
 			return 0, errors.New("not yet")
 		}
 		return ctx.Attempt(), nil
-	}).RetryPolicy(RetryPolicy{MaxAttempts: 3, InitialInterval: 100 * time.Millisecond})
-	engineDecline = Task("engine-decline", func(TaskContext, empty) (empty, error) {
-		return empty{}, fmt.Errorf("charging: %w", NewNonRetryableError("CardDeclined", "card declined"))
+	}).RetryPolicy(orcher.RetryPolicy{MaxAttempts: 3, InitialInterval: 100 * time.Millisecond})
+	engineDecline = orcher.Task("engine-decline", func(orcher.TaskContext, empty) (empty, error) {
+		return empty{}, fmt.Errorf("charging: %w", orcher.NewNonRetryableError("CardDeclined", "card declined"))
 	})
-	enginePanic = Task("engine-panic", func(TaskContext, empty) (empty, error) {
+	enginePanic = orcher.Task("engine-panic", func(orcher.TaskContext, empty) (empty, error) {
 		panic("a test panic")
 	}).Retry(1)
 	engineStopped = make(chan error, 1)
-	engineWaits   = Task("engine-waits", func(ctx TaskContext, _ empty) (empty, error) {
+	engineWaits   = orcher.Task("engine-waits", func(ctx orcher.TaskContext, _ empty) (empty, error) {
 		<-ctx.Done()
 		engineStopped <- context.Cause(ctx)
 		return empty{}, ctx.Err()
 	}).Retry(1)
 
-	engineConfirm = Workflow("engine-confirm", func(ctx *WorkflowContext, o order) (string, error) {
+	engineConfirm = orcher.Workflow("engine-confirm", func(ctx *orcher.WorkflowContext, o order) (string, error) {
 		return ctx.ExecuteTask(engineSend, o).Header("tenant", "!").RateLimit("email", 1).Priority(5).Get()
 	})
 	engineClosures atomic.Int32
-	engineEach     = Workflow("engine-each", func(ctx *WorkflowContext, n int) ([]int, error) {
+	engineEach     = orcher.Workflow("engine-each", func(ctx *orcher.WorkflowContext, n int) ([]int, error) {
 		first, second := ctx.ExecuteTask(engineDouble, n), ctx.ExecuteTask(engineDouble, n+1)
-		third := ctx.Go(func(ctx *WorkflowContext) (int, error) {
+		third := ctx.Go(func(ctx *orcher.WorkflowContext) (int, error) {
 			if err := ctx.Sleep(50 * time.Millisecond); err != nil {
 				return 0, err
 			}
@@ -77,7 +81,7 @@ var (
 		c, err := third.Get()
 		return []int{a, b, c, noted}, err
 	})
-	engineSteady = Workflow("engine-steady", func(ctx *WorkflowContext, _ empty) (bool, error) {
+	engineSteady = orcher.Workflow("engine-steady", func(ctx *orcher.WorkflowContext, _ empty) (bool, error) {
 		id, now := ctx.Random().UUID(), ctx.Time().Now()
 		recorded, err := ctx.Execute("first", func() ([2]string, error) {
 			return [2]string{id, now.Format(time.RFC3339Nano)}, nil
@@ -93,19 +97,19 @@ var (
 		}
 		return recorded == [2]string{id, now.Format(time.RFC3339Nano)}, nil
 	})
-	engineFailures = Workflow("engine-failures", func(ctx *WorkflowContext, _ empty) ([]string, error) {
+	engineFailures = orcher.Workflow("engine-failures", func(ctx *orcher.WorkflowContext, _ empty) ([]string, error) {
 		attempts, err := ctx.ExecuteTask(engineFlaky, empty{}).Get()
 		seen := []string{fmt.Sprint(attempts, err)}
-		for _, task := range []*TaskDef[empty, empty]{engineDecline, enginePanic} {
+		for _, task := range []*orcher.TaskDef[empty, empty]{engineDecline, enginePanic} {
 			_, err := ctx.ExecuteTask(task, empty{}).Get()
-			failed, ok := errors.AsType[*TaskFailedError](err)
+			failed, ok := errors.AsType[*orcher.TaskFailedError](err)
 			if !ok {
 				return nil, fmt.Errorf("%s: %w", task.Name(), err)
 			}
 			seen = append(seen, fmt.Sprint(failed.ErrorType, "/", failed.Attempts, "/", failed.Code, "/", failed.Reason))
 		}
 		for range 2 {
-			_, err = ctx.Execute("fails", func() (int, error) { return 0, NewApplicationError("Odd", "odd") })
+			_, err = ctx.Execute("fails", func() (int, error) { return 0, orcher.NewApplicationError("Odd", "odd") })
 			seen = append(seen, err.Error())
 			if err := ctx.Sleep(time.Millisecond); err != nil {
 				return nil, err
@@ -113,18 +117,18 @@ var (
 		}
 		return seen, nil
 	})
-	engineFails = Workflow("engine-fails", func(ctx *WorkflowContext, _ empty) (empty, error) {
+	engineFails = orcher.Workflow("engine-fails", func(ctx *orcher.WorkflowContext, _ empty) (empty, error) {
 		return empty{}, errors.New("the workflow gave up")
 	})
-	engineCancelled = Workflow("engine-cancelled", func(ctx *WorkflowContext, cleanUp bool) (string, error) {
+	engineCancelled = orcher.Workflow("engine-cancelled", func(ctx *orcher.WorkflowContext, cleanUp bool) (string, error) {
 		_, err := ctx.ExecuteTask(engineWaits, empty{}).Get()
-		if errors.Is(err, ErrWorkflowCanceled) && cleanUp {
+		if errors.Is(err, orcher.ErrWorkflowCanceled) && cleanUp {
 			n, err := ctx.ExecuteTask(engineDouble, 21).Get()
 			return fmt.Sprint("cleaned up ", n, ctx.IsCancelRequested()), err
 		}
 		return "", err
 	})
-	engineLong = Workflow("engine-long", func(ctx *WorkflowContext, steps int) (int, error) {
+	engineLong = orcher.Workflow("engine-long", func(ctx *orcher.WorkflowContext, steps int) (int, error) {
 		sum := 0
 		for i := range steps {
 			n, err := ctx.ExecuteTask(engineCount, 1).Get()
@@ -140,14 +144,14 @@ var (
 )
 
 var (
-	engineChild = Workflow("engine-child", func(ctx *WorkflowContext, n int) (int, error) {
+	engineChild = orcher.Workflow("engine-child", func(ctx *orcher.WorkflowContext, n int) (int, error) {
 		if n < 0 {
 			return 0, errors.New("it is negative")
 		}
 		by, err := ctx.WaitForEvent[int]("by")
 		return n * by, err
 	})
-	engineParent = Workflow("engine-parent", func(ctx *WorkflowContext, _ empty) (string, error) {
+	engineParent = orcher.Workflow("engine-parent", func(ctx *orcher.WorkflowContext, _ empty) (string, error) {
 		child, err := ctx.StartChildWorkflow(engineChild, 6).WorkflowID(ctx.WorkflowID() + "/mine").Get()
 		if err != nil {
 			return "", err
@@ -170,7 +174,7 @@ var (
 		_, cancelled := stopped.Result()
 		codes := ""
 		for _, err := range []error{negative, cancelled} {
-			failed, ok := errors.AsType[*ChildWorkflowFailedError](err)
+			failed, ok := errors.AsType[*orcher.ChildWorkflowFailedError](err)
 			if !ok {
 				return "", fmt.Errorf("a child ended with %v", err)
 			}
@@ -178,11 +182,11 @@ var (
 		}
 		return fmt.Sprint(product, codes, " ", child.RunID() != ""), nil
 	})
-	engineItems = Query("engine-items", func(ctx *WorkflowContext, _ empty) ([]string, error) {
+	engineItems = orcher.Query("engine-items", func(ctx *orcher.WorkflowContext, _ empty) ([]string, error) {
 		items, _, err := ctx.GetState[[]string]("items")
 		return items, err
 	})
-	engineAdd = Update("engine-add", func(ctx *WorkflowContext, item string) (int, error) {
+	engineAdd = orcher.Update("engine-add", func(ctx *orcher.WorkflowContext, item string) (int, error) {
 		if item == "" {
 			return 0, errors.New("an item needs a name")
 		}
@@ -193,7 +197,7 @@ var (
 		items = append(items, item)
 		return len(items), ctx.SetState("items", items)
 	})
-	engineCart = Workflow("engine-cart", func(ctx *WorkflowContext, _ empty) ([]string, error) {
+	engineCart = orcher.Workflow("engine-cart", func(ctx *orcher.WorkflowContext, _ empty) ([]string, error) {
 		_, early, err := ctx.WaitForEventWithTimeout[string]("pay", 200*time.Millisecond)
 		if err != nil || early {
 			return nil, fmt.Errorf("paid early: %v, %w", early, err)
@@ -205,7 +209,7 @@ var (
 		items, _, err := ctx.GetState[[]string]("items")
 		return append(items, card), err
 	})
-	engineRestarts = Workflow("engine-restarts", func(ctx *WorkflowContext, n int) (string, error) {
+	engineRestarts = orcher.Workflow("engine-restarts", func(ctx *orcher.WorkflowContext, n int) (string, error) {
 		if !ctx.Patched("counting") {
 			return "", errors.New("a new run is not patched")
 		}
@@ -230,8 +234,8 @@ func TestOnAnEngine(t *testing.T) {
 }
 
 func onAnEngine(t *testing.T, server string, live int) {
-	queue := "go-" + newUUID()
-	worker, err := NewWorkerBuilder().ServerURL(server).TaskQueue(queue).MaxLiveRuns(live).
+	queue := "go-" + unique()
+	worker, err := orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).MaxLiveRuns(live).
 		Workflows(engineConfirm, engineEach, engineSteady, engineFailures, engineFails, engineCancelled, engineLong,
 			engineChild, engineParent, engineCart, engineRestarts).
 		Tasks(engineSend, engineDouble, engineCount, engineFlaky, engineDecline, enginePanic, engineWaits).
@@ -255,11 +259,11 @@ func onAnEngine(t *testing.T, server string, live int) {
 		}
 	}()
 
-	client, err := NewClient(ctx, ClientConfig{ServerURL: server})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: server})
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := StartWorkflowOptions{TaskQueue: queue}
+	options := orcher.StartWorkflowOptions{TaskQueue: queue}
 	limited, done := context.WithTimeout(ctx, 60*time.Second)
 	defer done()
 
@@ -300,11 +304,11 @@ func onAnEngine(t *testing.T, server string, live int) {
 				t.Fatal(err)
 			}
 			_, err = handle.Result(limited)
-			failed, ok := errors.AsType[*WorkflowError](err)
-			if !ok || failed.Code != CodeWorkflowExecutionFailed || !strings.Contains(failed.Message, "gave up") {
+			failed, ok := errors.AsType[*orcher.WorkflowError](err)
+			if !ok || failed.Code != orcher.CodeWorkflowExecutionFailed || !strings.Contains(failed.Message, "gave up") {
 				t.Errorf("got %#v", err)
 			}
-			if status, err := handle.Status(limited); err != nil || status != StatusFailed {
+			if status, err := handle.Status(limited); err != nil || status != orcher.StatusFailed {
 				t.Errorf("its status is %v, %v", status, err)
 			}
 		})
@@ -362,12 +366,12 @@ func onAnEngine(t *testing.T, server string, live int) {
 				if got != "cleaned up 42 true" || err != nil {
 					t.Errorf("got %q, %v", got, err)
 				}
-			} else if cancelled, ok := errors.AsType[*WorkflowError](err); !ok || cancelled.Code != CodeWorkflowCanceled {
+			} else if cancelled, ok := errors.AsType[*orcher.WorkflowError](err); !ok || cancelled.Code != orcher.CodeWorkflowCanceled {
 				t.Errorf("got %q, %v", got, err)
 			}
 			select {
 			case cause := <-engineStopped:
-				if !errors.Is(cause, ErrTaskCanceled) {
+				if !errors.Is(cause, orcher.ErrTaskCanceled) {
 					t.Errorf("the task's context ended for %v", cause)
 				}
 			case <-limited.Done():
@@ -377,7 +381,7 @@ func onAnEngine(t *testing.T, server string, live int) {
 	}
 
 	t.Run("a deadline and a taken id", func(t *testing.T) {
-		named := StartWorkflowOptions{TaskQueue: "nobody-" + queue, WorkflowID: newUUID()}
+		named := orcher.StartWorkflowOptions{TaskQueue: "nobody-" + queue, WorkflowID: unique()}
 		handle, err := client.StartWorkflow(limited, engineConfirm, order{}, named)
 		if err != nil {
 			t.Fatal(err)
@@ -388,21 +392,21 @@ func onAnEngine(t *testing.T, server string, live int) {
 			t.Errorf("waiting past the deadline: %v", err)
 		}
 		_, err = client.StartWorkflow(limited, engineConfirm, order{}, named)
-		taken, ok := errors.AsType[*WorkflowError](err)
-		if !ok || taken.Code != CodeWorkflowAlreadyExists || taken.RunID != handle.RunID() {
+		taken, ok := errors.AsType[*orcher.WorkflowError](err)
+		if !ok || taken.Code != orcher.CodeWorkflowAlreadyExists || taken.RunID != handle.RunID() {
 			t.Errorf("starting it again: %#v", err)
 		}
 		if err := handle.Terminate(limited, "the test is over"); err != nil {
 			t.Error(err)
 		}
-		_, err = client.GetWorkflowHandle(engineConfirm, newUUID()).Result(limited)
+		_, err = client.GetWorkflowHandle(engineConfirm, unique()).Result(limited)
 		if err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Errorf("a workflow that does not exist: %v", err)
 		}
 	})
 }
 
-func result[I, O any](t *testing.T, ctx context.Context, client *Client, workflow *WorkflowDef[I, O], input I, options StartWorkflowOptions) O {
+func result[I, O any](t *testing.T, ctx context.Context, client *orcher.Client, workflow *orcher.WorkflowDef[I, O], input I, options orcher.StartWorkflowOptions) O {
 	t.Helper()
 	handle, err := client.StartWorkflow(ctx, workflow, input, options)
 	if err != nil {
@@ -415,7 +419,7 @@ func result[I, O any](t *testing.T, ctx context.Context, client *Client, workflo
 	return got
 }
 
-func check[I any, O comparable](t *testing.T, ctx context.Context, client *Client, workflow *WorkflowDef[I, O], input I, options StartWorkflowOptions, want O) {
+func check[I any, O comparable](t *testing.T, ctx context.Context, client *orcher.Client, workflow *orcher.WorkflowDef[I, O], input I, options orcher.StartWorkflowOptions, want O) {
 	t.Helper()
 	if got := result(t, ctx, client, workflow, input, options); got != want {
 		t.Errorf("got %v, want %v", got, want)

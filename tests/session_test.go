@@ -1,7 +1,8 @@
-package orcher
+package tests
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	orcher "github.com/orcher-io/sdk-go"
 )
 
 func engineServer(t *testing.T) string {
@@ -20,8 +23,13 @@ func engineServer(t *testing.T) string {
 	return server
 }
 
+type empty struct{}
+
+// unique is a name no other test uses, nor another run of this one.
+func unique() string { return rand.Text() }
+
 // runWorker runs a worker until the test ends.
-func runWorker(t *testing.T, ctx context.Context, builder *WorkerBuilder, instances ...any) {
+func runWorker(t *testing.T, ctx context.Context, builder *orcher.WorkerBuilder, instances ...any) {
 	t.Helper()
 	worker, err := builder.Build(ctx)
 	if err != nil {
@@ -46,15 +54,15 @@ func runWorker(t *testing.T, ctx context.Context, builder *WorkerBuilder, instan
 // machine is what a worker holds that a session's tasks share.
 type machine struct{ name string }
 
-func (m *machine) Where(_ TaskContext, wait time.Duration) (string, error) {
+func (m *machine) Where(_ orcher.TaskContext, wait time.Duration) (string, error) {
 	time.Sleep(wait)
 	return m.name, nil
 }
 
 var (
-	engineWhere   = TaskMethod("engine-where", (*machine).Where)
-	engineSession = Workflow("engine-session", func(ctx *WorkflowContext, _ empty) ([]string, error) {
-		session, err := ctx.CreateSession(SessionOptions{CreationTimeout: 20 * time.Second})
+	engineWhere   = orcher.TaskMethod("engine-where", (*machine).Where)
+	engineSession = orcher.Workflow("engine-session", func(ctx *orcher.WorkflowContext, _ empty) ([]string, error) {
+		session, err := ctx.CreateSession(orcher.SessionOptions{CreationTimeout: 20 * time.Second})
 		if err != nil {
 			return nil, err
 		}
@@ -72,7 +80,7 @@ var (
 			return nil, errors.New("a complete session ran a task")
 		}
 		if !strings.Contains(session.SessionQueue(), "__session__") || session.SessionID() == "" || session.WorkerIdentity() == "" {
-			return nil, fmt.Errorf("the session is %+v", session.info)
+			return nil, fmt.Errorf("the session is %q of %q on %q", session.SessionID(), session.WorkerIdentity(), session.SessionQueue())
 		}
 		return on, nil
 	})
@@ -82,20 +90,20 @@ var (
 // each worker holds several at once, and each has to be given back.
 func TestSessionsOnAnEngine(t *testing.T) {
 	server := engineServer(t)
-	queue := "go-" + newUUID()
+	queue := "go-" + unique()
 	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
 	defer stop()
 	for _, name := range []string{"one", "two"} {
-		runWorker(t, ctx, NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Identity(name+"-"+queue).MaxSessions(2).
+		runWorker(t, ctx, orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Identity(name+"-"+queue).MaxSessions(2).
 			Workflows(engineSession).Tasks(engineWhere), &machine{name})
 	}
-	client, err := NewClient(ctx, ClientConfig{ServerURL: server})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: server})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var handles []*WorkflowHandle[[]string]
+	var handles []*orcher.WorkflowHandle[[]string]
 	for range 12 {
-		handle, err := client.StartWorkflow(ctx, engineSession, empty{}, StartWorkflowOptions{TaskQueue: queue})
+		handle, err := client.StartWorkflow(ctx, engineSession, empty{}, orcher.StartWorkflowOptions{TaskQueue: queue})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,8 +120,8 @@ func TestSessionsOnAnEngine(t *testing.T) {
 	}
 }
 
-var engineHolds = Workflow("engine-holds", func(ctx *WorkflowContext, first time.Duration) (string, error) {
-	session, err := ctx.CreateSession(SessionOptions{})
+var engineHolds = orcher.Workflow("engine-holds", func(ctx *orcher.WorkflowContext, first time.Duration) (string, error) {
+	session, err := ctx.CreateSession(orcher.SessionOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -136,15 +144,15 @@ func TestASessionOutlivesAnotherOnAnEngine(t *testing.T) {
 	server := engineServer(t)
 	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
 	defer stop()
-	queue := "go-" + newUUID()
-	runWorker(t, ctx, NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Workflows(engineHolds).Tasks(engineWhere), &machine{"one"})
-	client, err := NewClient(ctx, ClientConfig{ServerURL: server})
+	queue := "go-" + unique()
+	runWorker(t, ctx, orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).Workflows(engineHolds).Tasks(engineWhere), &machine{"one"})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: server})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var handles []*WorkflowHandle[string]
+	var handles []*orcher.WorkflowHandle[string]
 	for _, first := range []time.Duration{500 * time.Millisecond, 3 * time.Second} {
-		handle, err := client.StartWorkflow(ctx, engineHolds, first, StartWorkflowOptions{TaskQueue: queue})
+		handle, err := client.StartWorkflow(ctx, engineHolds, first, orcher.StartWorkflowOptions{TaskQueue: queue})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,10 +166,10 @@ func TestASessionOutlivesAnotherOnAnEngine(t *testing.T) {
 }
 
 var (
-	engineAccount = Actor("engine-account")
-	engineDeposit = engineAccount.Operation("deposit", func(ctx ActorContext, amount int) (int, error) {
+	engineAccount = orcher.Actor("engine-account")
+	engineDeposit = engineAccount.Operation("deposit", func(ctx orcher.ActorContext, amount int) (int, error) {
 		if amount < 0 {
-			return 0, NewNonRetryableError("Negative", "an amount is above zero")
+			return 0, orcher.NewNonRetryableError("Negative", "an amount is above zero")
 		}
 		// Two at once would both read the same balance.
 		balance, _, err := ctx.State().Get[int]("balance")
@@ -174,11 +182,11 @@ var (
 		}
 		return balance + amount, ctx.State().Set("balance", balance+amount)
 	})
-	engineBalance = engineAccount.SharedOperation("balance", func(ctx SharedActorContext, _ empty) (int, error) {
+	engineBalance = engineAccount.SharedOperation("balance", func(ctx orcher.SharedActorContext, _ empty) (int, error) {
 		balance, _, err := ctx.State().Get[int]("balance")
 		return balance, err
 	})
-	engineTell = Task("engine-tell", func(ctx TaskContext, words []string) (int, error) {
+	engineTell = orcher.Task("engine-tell", func(ctx orcher.TaskContext, words []string) (int, error) {
 		for i, word := range words {
 			if offset, err := ctx.Stream("tokens").Write(word); err != nil || offset != uint64(i) {
 				return 0, fmt.Errorf("word %d was written at %d: %w", i, offset, err)
@@ -186,7 +194,7 @@ var (
 		}
 		return len(words), nil
 	})
-	engineTells = Workflow("engine-tells", func(ctx *WorkflowContext, runs int) (int, error) {
+	engineTells = orcher.Workflow("engine-tells", func(ctx *orcher.WorkflowContext, runs int) (int, error) {
 		n, err := ctx.ExecuteTask(engineTell, []string{"Good", " day"}).Get()
 		if err != nil {
 			return 0, err
@@ -200,12 +208,12 @@ var (
 
 func TestActorsAndStreamsOnAnEngine(t *testing.T) {
 	server := engineServer(t)
-	queue := "go-" + newUUID()
+	queue := "go-" + unique()
 	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
 	defer stop()
-	runWorker(t, ctx, NewWorkerBuilder().ServerURL(server).TaskQueue(queue).
+	runWorker(t, ctx, orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).
 		Workflows(engineTells).Tasks(engineTell).Actors(engineAccount))
-	client, err := NewClient(ctx, ClientConfig{ServerURL: server})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: server})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +247,7 @@ func TestActorsAndStreamsOnAnEngine(t *testing.T) {
 		t.Errorf("another account holds %d, %v", balance, err)
 	}
 	_, err = account.Invoke(ctx, engineDeposit, -1)
-	if failed, ok := errors.AsType[*ClientError](err); !ok || !strings.Contains(failed.Message, "an amount is above zero") {
+	if failed, ok := errors.AsType[*orcher.ClientError](err); !ok || !strings.Contains(failed.Message, "an amount is above zero") {
 		t.Errorf("a deposit that fails: %#v", err)
 	}
 	ledger := account.Stream("ledger")
@@ -263,11 +271,11 @@ func TestActorsAndStreamsOnAnEngine(t *testing.T) {
 		t.Errorf("one deposit has %d entries", entries)
 	}
 
-	handle, err := client.StartWorkflow(ctx, engineTells, 2, StartWorkflowOptions{TaskQueue: queue})
+	handle, err := client.StartWorkflow(ctx, engineTells, 2, orcher.StartWorkflowOptions{TaskQueue: queue})
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(reader *StreamReader) (text string) {
+	read := func(reader *orcher.StreamReader) (text string) {
 		for chunk, err := range reader.Chunks(ctx) {
 			if err != nil {
 				t.Fatal(err)

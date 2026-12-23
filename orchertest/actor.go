@@ -13,6 +13,7 @@ import (
 	orcher "github.com/orcher-io/sdk-go"
 	"github.com/orcher-io/sdk-go/internal/bridge"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // TestActor is one actor in memory, which keeps its state between operations:
@@ -34,7 +35,7 @@ func NewTestActor(actor *orcher.ActorDef, key string) *TestActor {
 // Invoke runs an operation on the actor. Operations run one at a time.
 func (a *TestActor) Invoke[I, O any](operation *orcher.OperationDef[I, O], input I) (O, error) {
 	var zero O
-	data, err := bridge.Encode(input)
+	data, err := runtime.Encode(input)
 	if err != nil {
 		return zero, fmt.Errorf("orchertest: the input of operation %q: %w", operation.Name(), err)
 	}
@@ -65,7 +66,7 @@ func (a *TestActor) GetState[T any](key string) (value T, found bool, err error)
 // SetState has the actor keep value under key, for a test that starts from
 // there.
 func (a *TestActor) SetState(key string, value any) error {
-	data, err := bridge.Encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
 		return fmt.Errorf("orchertest: the state %q: %w", key, err)
 	}

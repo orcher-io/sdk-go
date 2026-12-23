@@ -13,6 +13,7 @@ import (
 
 	"github.com/orcher-io/sdk-go/internal/proto/client"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 const (
@@ -50,11 +51,11 @@ func (w *StreamWriter) Write(value any) (offset uint64, err error) {
 	if strings.TrimSpace(w.name) == "" {
 		return 0, errStreamName
 	}
-	data, err := encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
-		return 0, named("a value of stream", w.name, err)
+		return 0, runtime.Named("a value of stream", w.name, err)
 	}
-	message := &host.StreamAppend{Chunks: []*host.StreamChunk{{Stream: w.name, Data: payloadOf(data)}}}
+	message := &host.StreamAppend{Chunks: []*host.StreamChunk{{Stream: w.name, Data: runtime.Payload(data)}}}
 	w.writer(message)
 	if data, err = proto.Marshal(message); err != nil {
 		return 0, err
@@ -96,7 +97,7 @@ type StreamChunk struct {
 
 // Value is the value that was written.
 func (c StreamChunk) Value[T any]() (T, error) {
-	value, err := decode[T](c.Data)
+	value, err := runtime.Decode[T](c.Data)
 	if err != nil {
 		return value, fmt.Errorf("orcher: the value at offset %d of a stream: %w", c.Offset, err)
 	}

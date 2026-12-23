@@ -7,6 +7,7 @@ import (
 	orcher "github.com/orcher-io/sdk-go"
 	"github.com/orcher-io/sdk-go/internal/bridge"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // mock is what a task or a child workflow answers with. One made for a task
@@ -112,7 +113,7 @@ func (b *MockBuilder[I, O]) WithFn(f func(I) (O, error)) {
 		if err != nil {
 			return nil, err
 		}
-		return bridge.Encode(result)
+		return runtime.Encode(result)
 	}
 }
 

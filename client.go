@@ -2,9 +2,10 @@ package orcher
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"runtime"
+	goruntime "runtime"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -13,6 +14,7 @@ import (
 	"github.com/orcher-io/sdk-go/internal/core"
 	"github.com/orcher-io/sdk-go/internal/proto/client"
 	"github.com/orcher-io/sdk-go/internal/proto/host"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // ClientConfig says where the engine is, and how to reach it.
@@ -51,7 +53,7 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orcher: %w", err)
 	}
-	library, err := coreLibrary()
+	library, err := core.Shared()
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +64,7 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 		OrganizationId: config.OrganizationID,
 		Tls:            config.TLS.options(),
 		PayloadSeal:    seal,
-		ConnectTimeout: optionalDuration(config.ConnectionTimeout),
+		ConnectTimeout: runtime.OptionalDuration(config.ConnectionTimeout),
 	})
 	if err != nil {
 		return nil, err
@@ -73,7 +75,7 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	}
 	c := &Client{connection}
 	// Every call holds the client, so no call runs when it is freed.
-	runtime.AddCleanup(c, func(connection *core.Client) { connection.Free() }, connection)
+	goruntime.AddCleanup(c, func(connection *core.Client) { connection.Free() }, connection)
 	return c, nil
 }
 
@@ -98,7 +100,7 @@ func timeLeft(ctx context.Context) *durationpb.Duration {
 
 // call makes a client call and returns its answer.
 func (c *Client) call(ctx context.Context, workflowID string, call *client.ClientCall) (*client.ClientAnswer, error) {
-	defer runtime.KeepAlive(c)
+	defer goruntime.KeepAlive(c)
 	call.Timeout = timeLeft(ctx)
 	data, err := proto.Marshal(call)
 	if err != nil {
@@ -168,20 +170,20 @@ type StartWorkflowOptions struct {
 func (c *Client) StartWorkflow[I, O any](ctx context.Context, workflow *WorkflowDef[I, O], input I, options StartWorkflowOptions) (*WorkflowHandle[O], error) {
 	name := workflow.definition.name
 	if options.TaskQueue == "" {
-		return nil, named("workflow", name, errors.New("StartWorkflowOptions needs a TaskQueue"))
+		return nil, runtime.Named("workflow", name, errors.New("StartWorkflowOptions needs a TaskQueue"))
 	}
-	data, err := encode(input)
+	data, err := runtime.Encode(input)
 	if err != nil {
-		return nil, named("the input of workflow", name, err)
+		return nil, runtime.Named("the input of workflow", name, err)
 	}
 	start := &client.StartWorkflow{
-		WorkflowId:       orDefault(options.WorkflowID, newUUID()),
+		WorkflowId:       orDefault(options.WorkflowID, newID()),
 		WorkflowType:     name,
 		TaskQueue:        options.TaskQueue,
 		Input:            data,
-		ExecutionTimeout: optionalDuration(options.WorkflowExecutionTimeout),
-		RunTimeout:       optionalDuration(options.WorkflowRunTimeout),
-		TaskTimeout:      optionalDuration(options.WorkflowTaskTimeout),
+		ExecutionTimeout: runtime.OptionalDuration(options.WorkflowExecutionTimeout),
+		RunTimeout:       runtime.OptionalDuration(options.WorkflowRunTimeout),
+		TaskTimeout:      runtime.OptionalDuration(options.WorkflowTaskTimeout),
 		CronSchedule:     options.CronSchedule,
 		IdReusePolicy:    client.IdReusePolicy(options.WorkflowIDReusePolicy),
 		Priority:         options.Priority,
@@ -229,9 +231,9 @@ func (h *WorkflowHandle[O]) Result(ctx context.Context) (O, error) {
 	if err != nil {
 		return zero, err
 	}
-	result, err := decode[O](answer.GetResult().GetValue())
+	result, err := runtime.Decode[O](answer.GetResult().GetValue())
 	if err != nil {
-		return zero, named("the result of workflow", h.workflowID, err)
+		return zero, runtime.Named("the result of workflow", h.workflowID, err)
 	}
 	return result, nil
 }
@@ -270,9 +272,9 @@ func (h *WorkflowHandle[O]) Status(ctx context.Context) (WorkflowStatus, error) 
 // WorkflowContext.WaitForEvent. An event that comes before the workflow waits
 // for it is kept.
 func (h *WorkflowHandle[O]) SendEvent(ctx context.Context, eventName string, value any) error {
-	data, err := encode(value)
+	data, err := runtime.Encode(value)
 	if err != nil {
-		return named("the event", eventName, err)
+		return runtime.Named("the event", eventName, err)
 	}
 	_, err = h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_SendEvent{SendEvent: &client.SendEvent{
 		Workflow:  h.ref(),
@@ -301,17 +303,17 @@ func (h *WorkflowHandle[O]) Update[A, R any](ctx context.Context, update *Update
 
 func ask[A, R any](ctx context.Context, c *Client, workflowID, what, name string, args A, call func([]byte) *client.ClientCall) (R, error) {
 	var zero R
-	data, err := encode(args)
+	data, err := runtime.Encode(args)
 	if err != nil {
-		return zero, named("the argument of "+what, name, err)
+		return zero, runtime.Named("the argument of "+what, name, err)
 	}
 	answer, err := c.call(ctx, workflowID, call(data))
 	if err != nil {
 		return zero, err
 	}
-	value, err := decode[R](answer.GetValue())
+	value, err := runtime.Decode[R](answer.GetValue())
 	if err != nil {
-		return zero, named("the answer of "+what, name, err)
+		return zero, runtime.Named("the answer of "+what, name, err)
 	}
 	return value, nil
 }
@@ -336,7 +338,7 @@ func (h *WorkflowHandle[O]) CancelWithOptions(ctx context.Context, options Cance
 	}
 	_, err := h.client.call(ctx, h.workflowID, &client.ClientCall{Call: &client.ClientCall_Cancel{Cancel: &client.Cancel{
 		Workflow:       h.ref(),
-		CleanupTimeout: optionalDuration(options.CleanupTimeout),
+		CleanupTimeout: runtime.OptionalDuration(options.CleanupTimeout),
 	}}})
 	return err
 }
@@ -348,4 +350,11 @@ func (h *WorkflowHandle[O]) Terminate(ctx context.Context, reason string) error 
 		Reason:   reason,
 	}}})
 	return err
+}
+
+// newID is a UUID from the system's randomness, for use outside a workflow.
+func newID() string {
+	var seed [32]byte
+	_, _ = rand.Read(seed[:]) // never fails
+	return runtime.NewRandom(seed[:]).UUID()
 }

@@ -14,6 +14,7 @@ import (
 	orcher "github.com/orcher-io/sdk-go"
 	"github.com/orcher-io/sdk-go/internal/bridge"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // chain is what a workflow's runs share: its retries and its restarts.
@@ -185,7 +186,7 @@ func (r *testRun) activation() *kernel.RunActivation {
 func (r *testRun) ask(query *kernel.QueryAsked) *kernel.QueryAnswer {
 	a := r.activation()
 	a.Queries = []*kernel.QueryAsked{query}
-	result, _ := bridge.Answer(r.definition, a)
+	result := bridge.Runner(r.definition).Answer(a)
 	if len(result.GetQueries()) == 0 {
 		return nil
 	}
@@ -211,8 +212,11 @@ func (r *testRun) activate(update *kernel.UpdateArrived) *kernel.RunActivationRe
 	if update != nil {
 		a.Resolutions = append(a.Resolutions, &kernel.Resolution{What: &kernel.Resolution_Update{Update: update}})
 	}
-	result, state := bridge.Answer(r.definition, a)
-	r.seen, r.state = len(r.history), state
+	runner := bridge.Runner(r.definition)
+	r.state = nil
+	runner.Observe = func(run *runtime.Run) { r.state = run.State() }
+	result := runner.Answer(a)
+	r.seen = len(r.history)
 	if update != nil && len(result.GetUpdates()) > 0 && result.GetUpdates()[0].GetRejected() == nil {
 		r.record("", &kernel.Resolution{What: &kernel.Resolution_Update{Update: update}})
 		r.seen++

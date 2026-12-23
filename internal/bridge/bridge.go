@@ -7,14 +7,15 @@ import (
 
 	"github.com/orcher-io/sdk-go/internal/proto/host"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
 // Package orcher sets these. A definition is one of its WorkflowDef, TaskDef,
 // ActorDef or OperationDef values.
 var (
-	// Answer runs an activation of a workflow, from the start of its code. It
-	// returns what the code did and the state it then had.
-	Answer func(workflow any, activation *kernel.RunActivation) (*kernel.RunActivationResult, map[string][]byte)
+	// Runner is a runner of these workflows, which answers the queries and
+	// updates that the program defines.
+	Runner func(workflows ...any) *runtime.Runner
 	// Workflow finds a workflow by name among those that the program defines
 	// with a function, or returns nil.
 	Workflow func(name string) any
@@ -24,8 +25,6 @@ var (
 	RetryPolicy func(policy any) *kernel.RetryPolicy
 	// Failure is an error as the protocols carry it.
 	Failure func(error) *kernel.Failure
-	// Encode is a value as the SDK encodes it.
-	Encode func(any) ([]byte, error)
 	// TaskContext is an orcher.TaskContext for an assignment.
 	TaskContext func(context.Context, *host.TaskAssignment, TaskHost) (taskContext any, cancel func())
 	// RunTask runs a task's function on an encoded input.
