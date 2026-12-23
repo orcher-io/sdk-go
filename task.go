@@ -236,6 +236,22 @@ type taskHost interface {
 
 var _ taskHost = (*core.Host)(nil)
 
+// newTaskContext is the context of one attempt of a task.
+func newTaskContext(ctx context.Context, assignment *host.TaskAssignment, h taskHost, log *slog.Logger) TaskContext {
+	ctx, cancel := context.WithCancelCause(ctx)
+	return TaskContext{Context: ctx, attempt: &taskAttempt{
+		assignment:   assignment,
+		appendStream: h.AppendStream,
+		cancel:       cancel,
+		log: log.With("task", assignment.GetTaskType(), "task_id", assignment.GetTaskId(),
+			"workflow_id", assignment.GetRun().GetWorkflowId(), "run_id", assignment.GetRun().GetRunId(),
+			"attempt", assignment.GetAttempt()),
+		heartbeat: func(details []byte, hasDetails bool) (bool, error) {
+			return sendHeartbeat(h, assignment.GetToken(), details, hasDetails)
+		},
+	}}
+}
+
 // tasksRunner runs tasks.
 type tasksRunner struct {
 	tasks map[string]*taskDefinition
@@ -244,6 +260,7 @@ type tasksRunner struct {
 	receivers map[string]any
 	host      taskHost
 	log       *slog.Logger
+	within    []around[TaskContext]
 	// watches counts the calls waiting to hear that a task should stop. Each
 	// ends once its task's outcome is reported.
 	watches sync.WaitGroup
@@ -262,34 +279,23 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 		return outcome
 	}
 
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	taskCtx := newTaskContext(ctx, assignment, r.host, r.log)
+	attempt := taskCtx.attempt
+	defer attempt.cancel(nil)
 	if limit := assignment.GetAttemptTimeout().AsDuration(); limit > 0 {
-		var stop context.CancelFunc
-		ctx, stop = context.WithTimeout(ctx, limit)
+		limited, stop := context.WithTimeout(taskCtx.Context, limit)
 		defer stop()
-	}
-	attempt := &taskAttempt{
-		assignment:   assignment,
-		appendStream: r.host.AppendStream,
-		cancel:       cancel,
-		log: r.log.With("task", d.name, "task_id", assignment.GetTaskId(),
-			"workflow_id", assignment.GetRun().GetWorkflowId(), "run_id", assignment.GetRun().GetRunId(),
-			"attempt", assignment.GetAttempt()),
-		heartbeat: func(details []byte, hasDetails bool) (bool, error) {
-			return r.heartbeat(assignment.GetToken(), details, hasDetails)
-		},
+		taskCtx.Context = limited
 	}
 	r.watches.Go(func() {
 		// Answered once the outcome is reported, if not before.
 		if cancelled, err := r.host.TaskCancelled(assignment.GetToken()); err == nil && cancelled {
-			cancel(ErrTaskCanceled)
+			attempt.cancel(ErrTaskCanceled)
 		}
 	})
 
-	taskCtx := TaskContext{Context: ctx, attempt: attempt}
 	result, err := guarded("task", attempt.log, func() ([]byte, error) {
-		return d.run(r.receivers[d.name], taskCtx, firstPayload(assignment.GetInput()))
+		return d.run(r.receivers[d.name], taskCtx, firstPayload(assignment.GetInput()), r.within)
 	})
 
 	attempt.mu.Lock()
@@ -311,7 +317,7 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 		failure.Code = kernel.FailureCode_FAILURE_CODE_CANCELLED
 		failure.ErrorType = "Cancelled"
 		failure.NonRetryable = true
-	case errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(taskCtx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded):
 		failure.Code = kernel.FailureCode_FAILURE_CODE_TIMED_OUT
 	}
 	outcome.RateLimitedFor = rateLimitedFor(err)
@@ -344,7 +350,7 @@ func guarded(what string, log *slog.Logger, f func() ([]byte, error)) (result []
 	return result, err
 }
 
-func (r *tasksRunner) heartbeat(token, details []byte, hasDetails bool) (bool, error) {
+func sendHeartbeat(h taskHost, token, details []byte, hasDetails bool) (bool, error) {
 	message := &host.TaskHeartbeat{Token: token}
 	if hasDetails {
 		message.Details = payloadOf(details)
@@ -353,7 +359,7 @@ func (r *tasksRunner) heartbeat(token, details []byte, hasDetails bool) (bool, e
 	if err != nil {
 		return false, err
 	}
-	data, err = r.host.Heartbeat(data)
+	data, err = h.Heartbeat(data)
 	if err != nil {
 		return false, coreFailure(err)
 	}
