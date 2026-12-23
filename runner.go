@@ -20,6 +20,10 @@ type workflowRunner struct {
 	// queryHandlers and updateHandlers answer those of every workflow.
 	queryHandlers, updateHandlers map[string]*handlerDefinition
 	log                           *slog.Logger
+	within                        []around[*WorkflowContext]
+	// pluginTasks is the tasks that plugins gave the worker, by name, whose
+	// options take the place of those of their definitions.
+	pluginTasks map[string]*taskDefinition
 	// checkpoint hands over an activation's progress; nil keeps it.
 	checkpoint func(*kernel.RunActivationResult)
 	stuckAfter time.Duration
@@ -241,7 +245,7 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 	}
 	ctx := &WorkflowContext{r}
 	r.start(func() {
-		result, err := d.run(ctx, firstPayload(started.GetInput()))
+		result, err := d.run(ctx, firstPayload(started.GetInput()), w.within)
 		if !r.ended {
 			r.ended, r.result, r.failure = true, result, err
 		}

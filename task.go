@@ -260,6 +260,7 @@ type tasksRunner struct {
 	receivers map[string]any
 	host      taskHost
 	log       *slog.Logger
+	within    []around[TaskContext]
 	// watches counts the calls waiting to hear that a task should stop. Each
 	// ends once its task's outcome is reported.
 	watches sync.WaitGroup
@@ -294,7 +295,7 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 	})
 
 	result, err := guarded("task", attempt.log, func() ([]byte, error) {
-		return d.run(r.receivers[d.name], taskCtx, firstPayload(assignment.GetInput()))
+		return d.run(r.receivers[d.name], taskCtx, firstPayload(assignment.GetInput()), r.within)
 	})
 
 	attempt.mu.Lock()

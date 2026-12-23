@@ -69,7 +69,14 @@ type WorkerBuilder struct {
 	tasks     []AnyTask
 	actors    []*ActorDef
 	limited   bool
-	problems  []error
+
+	plugins      map[string]bool
+	pluginTasks  []*taskDefinition
+	interceptors []Interceptor
+	encryption   *Encryption
+	compression  Compression
+
+	problems []error
 }
 
 // NewWorkerBuilder sets up a worker for every workflow and task the program
@@ -133,6 +140,18 @@ func (b *WorkerBuilder) OrganizationID(id string) *WorkerBuilder {
 // TLS is TLS beyond what an https URL gives by itself.
 func (b *WorkerBuilder) TLS(config TLSConfig) *WorkerBuilder {
 	b.options.Connection.Tls = config.options()
+	return b
+}
+
+// Encryption encrypts payloads, with the same key as the clients.
+func (b *WorkerBuilder) Encryption(encryption *Encryption) *WorkerBuilder {
+	b.encryption = encryption
+	return b
+}
+
+// Compression compresses payloads, in the same way as the clients.
+func (b *WorkerBuilder) Compression(compression Compression) *WorkerBuilder {
+	b.compression = compression
 	return b
 }
 
@@ -281,7 +300,13 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		}
 	}
 
+	tasks = append(tasks, b.pluginTasks...)
+
 	problems := slices.Clone(b.problems)
+	seal, err := payloadSeal(b.encryption, b.compression)
+	if err != nil {
+		problems = append(problems, err)
+	}
 	if b.options.TaskQueue == "" {
 		problems = append(problems, errors.New("a worker needs a TaskQueue"))
 	}
@@ -290,6 +315,7 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 			`A package that is not imported is not part of it; import it with import _ "path/of/package"`))
 	}
 	options := proto.CloneOf(b.options)
+	options.Connection.PayloadSeal = seal
 	queries, updates := definitions.handlers()
 	sites := make(map[string]string)
 	check := func(what, name, site string, runs bool) {
@@ -340,29 +366,33 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 	options.KernelHoldsLiveRuns = options.MaxLiveRuns > 0
 	options.VerifyActivations = true
 	return &Worker{
-		library:   library,
-		options:   options,
-		log:       b.logger,
-		workflows: workflows,
-		tasks:     tasks,
-		queries:   queries,
-		updates:   updates,
-		actors:    actors,
-		stopping:  make(chan struct{}),
-		stopped:   make(chan struct{}),
+		library:      library,
+		options:      options,
+		log:          b.logger,
+		workflows:    workflows,
+		tasks:        tasks,
+		queries:      queries,
+		updates:      updates,
+		actors:       actors,
+		pluginTasks:  slices.Clone(b.pluginTasks),
+		interceptors: slices.Clone(b.interceptors),
+		stopping:     make(chan struct{}),
+		stopped:      make(chan struct{}),
 	}, nil
 }
 
 // Worker runs workflows and tasks.
 type Worker struct {
-	library   *core.API
-	options   *host.HostOptions
-	log       *slog.Logger
-	workflows []*workflowDefinition
-	tasks     []*taskDefinition
-	actors    []*ActorDef
-	queries   []*handlerDefinition
-	updates   []*handlerDefinition
+	library      *core.API
+	options      *host.HostOptions
+	log          *slog.Logger
+	workflows    []*workflowDefinition
+	tasks        []*taskDefinition
+	actors       []*ActorDef
+	queries      []*handlerDefinition
+	updates      []*handlerDefinition
+	pluginTasks  []*taskDefinition
+	interceptors []Interceptor
 
 	mu        sync.Mutex
 	instances []any
@@ -462,6 +492,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	work, giveUp := context.WithCancel(context.WithoutCancel(ctx))
 	defer giveUp()
 	workflows := newWorkflowRunner(w.workflows, w.log).handlers(w.queries, w.updates)
+	workflows.within = arounds(w.interceptors, Interceptor.aroundWorkflow)
+	workflows.pluginTasks = make(map[string]*taskDefinition, len(w.pluginTasks))
+	for _, d := range w.pluginTasks {
+		workflows.pluginTasks[d.name] = d
+	}
 	workflows.checkpoint = func(progress *kernel.RunActivationResult) {
 		data, err := proto.Marshal(progress)
 		if err == nil {
@@ -477,12 +512,14 @@ func (w *Worker) Run(ctx context.Context) error {
 		receivers: receivers,
 		host:      running,
 		log:       w.log,
+		within:    arounds(w.interceptors, Interceptor.aroundTask),
 	}
 	for _, d := range w.tasks {
 		tasks.tasks[d.name] = d
 	}
 
 	actors := newActorsRunner(w.actors, running, w.log)
+	actors.within = arounds(w.interceptors, Interceptor.aroundOperation)
 
 	var pulls, handlers sync.WaitGroup
 	if len(w.workflows) > 0 {

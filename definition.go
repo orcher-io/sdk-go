@@ -68,7 +68,7 @@ type workflowDefinition struct {
 	// site is the file and line of the definition, for messages.
 	site string
 	// run is nil when the definition was given no function.
-	run func(ctx *WorkflowContext, input []byte) ([]byte, error)
+	run func(ctx *WorkflowContext, input []byte, within []around[*WorkflowContext]) ([]byte, error)
 }
 
 // taskDefinition is a task without its types.
@@ -79,8 +79,11 @@ type taskDefinition struct {
 	// receiver is the type whose method the task is; nil for a function.
 	receiver reflect.Type
 	// run is nil when the definition was given no function.
-	run func(receiver any, ctx TaskContext, input []byte) ([]byte, error)
+	run taskFunction
 }
+
+// taskFunction runs a task on its receiver, if it has one, within interceptors.
+type taskFunction func(receiver any, ctx TaskContext, input []byte, within []around[TaskContext]) ([]byte, error)
 
 // taskOptions are the options a task declares, and a call can change.
 type taskOptions struct {
@@ -121,20 +124,8 @@ type WorkflowDef[I, O any] struct{ definition *workflowDefinition }
 func Workflow[I, O any](name string, f func(*WorkflowContext, I) (O, error)) *WorkflowDef[I, O] {
 	d := &workflowDefinition{name: name, site: callSite()}
 	if f != nil {
-		d.run = func(ctx *WorkflowContext, input []byte) ([]byte, error) {
-			value, err := decode[I](input)
-			if err != nil {
-				return nil, NewNonRetryableError("InvalidInput", named("the input of workflow", name, err).Error())
-			}
-			result, err := f(ctx, value)
-			if err != nil {
-				return nil, err
-			}
-			data, err := encode(result)
-			if err != nil {
-				return nil, NewNonRetryableError("InvalidResult", named("the result of workflow", name, err).Error())
-			}
-			return data, nil
+		d.run = func(ctx *WorkflowContext, input []byte, within []around[*WorkflowContext]) ([]byte, error) {
+			return invoke("workflow", name, ctx, input, within, f)
 		}
 	}
 	definitions.addWorkflow(d)
@@ -192,21 +183,9 @@ func TaskMethod[S, I, O any](name string, f func(S, TaskContext, I) (O, error)) 
 	return &TaskDef[I, O]{d}
 }
 
-func taskRunner[I, O any](name string, f func(any, TaskContext, I) (O, error)) func(any, TaskContext, []byte) ([]byte, error) {
-	return func(receiver any, ctx TaskContext, input []byte) ([]byte, error) {
-		value, err := decode[I](input)
-		if err != nil {
-			return nil, NewNonRetryableError("InvalidInput", named("the input of task", name, err).Error())
-		}
-		result, err := f(receiver, ctx, value)
-		if err != nil {
-			return nil, err
-		}
-		data, err := encode(result)
-		if err != nil {
-			return nil, NewNonRetryableError("InvalidResult", named("the result of task", name, err).Error())
-		}
-		return data, nil
+func taskRunner[I, O any](name string, f func(any, TaskContext, I) (O, error)) taskFunction {
+	return func(receiver any, ctx TaskContext, input []byte, within []around[TaskContext]) ([]byte, error) {
+		return invoke("task", name, ctx, input, within, func(ctx TaskContext, value I) (O, error) { return f(receiver, ctx, value) })
 	}
 }
 
