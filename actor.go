@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -407,10 +406,7 @@ func (a *ActorRef) invoke(ctx context.Context, operation *operationDefinition, n
 	if err != nil {
 		return nil, named("the input of operation", name, err)
 	}
-	invoke := &client.InvokeActor{ActorName: a.actor.name, Key: a.key, Operation: operation.name, Payload: data}
-	if deadline, ok := ctx.Deadline(); ok {
-		invoke.OperationTimeout = optionalDuration(max(time.Until(deadline), time.Millisecond))
-	}
+	invoke := &client.InvokeActor{ActorName: a.actor.name, Key: a.key, Operation: operation.name, Payload: data, OperationTimeout: timeLeft(ctx)}
 	answer, err := a.client.call(ctx, "", &client.ClientCall{Call: &client.ClientCall_InvokeActor{InvokeActor: invoke}})
 	if failed, ok := errors.AsType[*WorkflowError](err); ok {
 		// The core has one kind of error for all code that failed.
