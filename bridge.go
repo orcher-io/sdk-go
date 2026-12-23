@@ -46,7 +46,7 @@ func init() {
 			return nil, named("task", d.name, fmt.Errorf("it is a method of %v: call the method itself with the context", d.receiver))
 		}
 		taskCtx := ctx.(TaskContext)
-		return guarded("task", taskCtx.Logger(), func() ([]byte, error) { return d.run(nil, taskCtx, input) })
+		return guarded("task", taskCtx.Logger(), func() ([]byte, error) { return d.run(nil, taskCtx, input, nil) })
 	}
 	bridge.RunOperation = func(ctx context.Context, actor any, operation *host.ActorOperation, h bridge.ActorHost) *host.ActorResult {
 		return newActorsRunner([]*ActorDef{actor.(*ActorDef)}, h, slog.Default()).run(ctx, operation)

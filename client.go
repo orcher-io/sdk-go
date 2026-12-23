@@ -29,6 +29,10 @@ type ClientConfig struct {
 	OrganizationID string
 	// TLS is TLS beyond what an https URL gives by itself.
 	TLS *TLSConfig
+	// Encryption encrypts payloads, with the same key as the workers.
+	Encryption *Encryption
+	// Compression compresses payloads, in the same way as the workers.
+	Compression Compression
 	// ConnectionTimeout is how long to wait for a connection.
 	ConnectionTimeout time.Duration
 }
@@ -42,6 +46,10 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	seal, err := payloadSeal(config.Encryption, config.Compression)
+	if err != nil {
+		return nil, fmt.Errorf("orcher: %w", err)
+	}
 	library, err := coreLibrary()
 	if err != nil {
 		return nil, err
@@ -52,6 +60,7 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 		ApiKey:         config.APIKey,
 		OrganizationId: config.OrganizationID,
 		Tls:            config.TLS.options(),
+		PayloadSeal:    seal,
 		ConnectTimeout: optionalDuration(config.ConnectionTimeout),
 	})
 	if err != nil {
