@@ -20,9 +20,15 @@ type workflowRunner struct {
 	// queryHandlers and updateHandlers answer those of every workflow.
 	queryHandlers, updateHandlers map[string]*handlerDefinition
 	log                           *slog.Logger
+	within                        []around[*WorkflowContext]
+	// pluginTasks is the tasks that plugins gave the worker, by name, whose
+	// options take the place of those of their definitions.
+	pluginTasks map[string]*taskDefinition
 	// checkpoint hands over an activation's progress; nil keeps it.
 	checkpoint func(*kernel.RunActivationResult)
 	stuckAfter time.Duration
+	// observe is shown each run once its code has gone as far as it can.
+	observe func(*run)
 	// stepID names steps. It is sdk-core's rule except in the test that
 	// replays runs recorded before that rule existed.
 	stepID func(kind stepKind, sequence uint64, name string) string
@@ -135,6 +141,9 @@ func (w *workflowRunner) answer(a *kernel.RunActivation) *kernel.RunActivationRe
 	// where the code has got to: a run that answers one is replayed next.
 	replayNext := len(r.updates) > 0
 	result := r.answer(a)
+	if w.observe != nil {
+		w.observe(r)
+	}
 	if a.GetHold() && !r.ended && !replayNext {
 		w.keep(r)
 	} else {
@@ -236,7 +245,7 @@ func (w *workflowRunner) runFor(a *kernel.RunActivation) (*run, error) {
 	}
 	ctx := &WorkflowContext{r}
 	r.start(func() {
-		result, err := d.run(ctx, firstPayload(started.GetInput()))
+		result, err := d.run(ctx, firstPayload(started.GetInput()), w.within)
 		if !r.ended {
 			r.ended, r.result, r.failure = true, result, err
 		}

@@ -72,6 +72,9 @@ func (c *WorkflowContext) ExecuteTask[I, O any](task *TaskDef[I, O], input I) *T
 	if t.err = c.run.usable(); t.err != nil {
 		return t
 	}
+	if given := c.run.runner.pluginTasks[d.name]; given != nil {
+		d = given
+	}
 	t.task = &kernel.RunTask{
 		TaskType:         d.name,
 		TaskQueue:        c.TaskQueue(),

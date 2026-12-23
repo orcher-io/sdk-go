@@ -33,7 +33,7 @@ type operationDefinition struct {
 	site  string
 	mode  host.ActorMode
 	// run is nil when the definition was given no function.
-	run func(call *actorCall, input []byte) ([]byte, error)
+	run func(call *actorCall, input []byte, within []around[SharedActorContext]) ([]byte, error)
 }
 
 // Actor defines an actor and registers it, so that a worker in this program
@@ -85,8 +85,8 @@ func (o *OperationDef[I, O]) Name() string { return o.definition.name }
 func (a *ActorDef) Operation[I, O any](name string, f func(ActorContext, I) (O, error)) *OperationDef[I, O] {
 	d := &operationDefinition{actor: a, name: name, site: callSite(), mode: host.ActorMode_ACTOR_MODE_EXCLUSIVE}
 	if f != nil {
-		d.run = operationRunner(a.name+"."+name, func(call *actorCall, input I) (O, error) {
-			return f(ActorContext{Context: call.ctx, call: call}, input)
+		d.run = operationRunner(a.name+"."+name, func(ctx SharedActorContext, input I) (O, error) {
+			return f(ActorContext(ctx), input)
 		})
 	}
 	a.add(d)
@@ -98,29 +98,15 @@ func (a *ActorDef) Operation[I, O any](name string, f func(ActorContext, I) (O, 
 func (a *ActorDef) SharedOperation[I, O any](name string, f func(SharedActorContext, I) (O, error)) *OperationDef[I, O] {
 	d := &operationDefinition{actor: a, name: name, site: callSite(), mode: host.ActorMode_ACTOR_MODE_SHARED}
 	if f != nil {
-		d.run = operationRunner(a.name+"."+name, func(call *actorCall, input I) (O, error) {
-			return f(SharedActorContext{Context: call.ctx, call: call}, input)
-		})
+		d.run = operationRunner(a.name+"."+name, f)
 	}
 	a.add(d)
 	return &OperationDef[I, O]{d}
 }
 
-func operationRunner[I, O any](name string, f func(*actorCall, I) (O, error)) func(*actorCall, []byte) ([]byte, error) {
-	return func(call *actorCall, input []byte) ([]byte, error) {
-		value, err := decode[I](input)
-		if err != nil {
-			return nil, NewNonRetryableError("InvalidInput", named("the input of operation", name, err).Error())
-		}
-		result, err := f(call, value)
-		if err != nil {
-			return nil, err
-		}
-		data, err := encode(result)
-		if err != nil {
-			return nil, NewNonRetryableError("InvalidResult", named("the result of operation", name, err).Error())
-		}
-		return data, nil
+func operationRunner[I, O any](name string, f func(SharedActorContext, I) (O, error)) func(*actorCall, []byte, []around[SharedActorContext]) ([]byte, error) {
+	return func(call *actorCall, input []byte, within []around[SharedActorContext]) ([]byte, error) {
+		return invoke("operation", name, SharedActorContext{Context: call.ctx, call: call}, input, within, f)
 	}
 }
 
@@ -156,6 +142,9 @@ func (c ActorContext) ActorName() string { return c.call.operation.GetActorName(
 
 // Key is which of the actors of its kind this one is.
 func (c ActorContext) Key() string { return c.call.operation.GetKey() }
+
+// OperationName is the name of the operation that runs.
+func (c ActorContext) OperationName() string { return c.call.operation.GetOperation() }
 
 // ExecutionID is the id of this run of the operation.
 func (c ActorContext) ExecutionID() string { return c.call.operation.GetExecutionId() }
@@ -193,6 +182,9 @@ func (c SharedActorContext) ActorName() string { return c.call.operation.GetActo
 
 // Key is which of the actors of its kind this one is.
 func (c SharedActorContext) Key() string { return c.call.operation.GetKey() }
+
+// OperationName is the name of the operation that runs.
+func (c SharedActorContext) OperationName() string { return c.call.operation.GetOperation() }
 
 // ExecutionID is the id of this run of the operation.
 func (c SharedActorContext) ExecutionID() string { return c.call.operation.GetExecutionId() }
@@ -310,6 +302,7 @@ type actorsRunner struct {
 	operations map[string]map[string]*operationDefinition
 	host       actorHost
 	log        *slog.Logger
+	within     []around[SharedActorContext]
 }
 
 func newActorsRunner(actors []*ActorDef, running actorHost, log *slog.Logger) *actorsRunner {
@@ -346,7 +339,7 @@ func (r *actorsRunner) run(ctx context.Context, operation *host.ActorOperation) 
 			"operation", operation.GetOperation(), "execution_id", operation.GetExecutionId()),
 	}
 	value, err := guarded("operation", call.log, func() ([]byte, error) {
-		return d.run(call, operation.GetPayload().GetData())
+		return d.run(call, operation.GetPayload().GetData(), r.within)
 	})
 	if err != nil {
 		result.Result = &host.ActorResult_Failure{Failure: failureOf(err)}

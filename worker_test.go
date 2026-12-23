@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -167,7 +168,7 @@ func TestHowATaskFails(t *testing.T) {
 		t.Errorf("a task out of time: %v", f)
 	}
 	if f := runTask(t, &fakeHost{}, Task("skips", func(TaskContext, empty) (empty, error) {
-		t.SkipNow() // runtime.Goexit
+		runtime.Goexit()
 		return empty{}, nil
 	}), &host.TaskAssignment{}).GetFailure(); !strings.Contains(f.GetMessage(), "runtime.Goexit") {
 		t.Errorf("a task whose goroutine ended: %v", f)
