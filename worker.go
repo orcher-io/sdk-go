@@ -1,0 +1,521 @@
+package orcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/orcher-io/sdk-go/internal/core"
+	"github.com/orcher-io/sdk-go/internal/proto/host"
+	"github.com/orcher-io/sdk-go/internal/proto/kernel"
+)
+
+const (
+	sdkName = "go"
+	// sdkVersion is set by the release.
+	sdkVersion = "0.0.0"
+
+	// protocolVersion is what this SDK's workflow code can do: handle a
+	// request to cancel, and mark a failure non-retryable only when the code
+	// raised it so.
+	protocolVersion = 2
+
+	defaultServerURL   = "http://localhost:50051"
+	defaultNamespace   = "default"
+	defaultConcurrency = 100
+	defaultPollers     = 4
+	defaultGraceTime   = 30 * time.Second
+
+	// settleTime is how long a stopping worker waits for tasks whose context
+	// it has ended.
+	settleTime = 5 * time.Second
+)
+
+// TLSConfig is TLS beyond what an https URL gives by itself.
+type TLSConfig struct {
+	// CACert is the authority to verify the engine against, as PEM. The
+	// default is the system's.
+	CACert []byte
+	// ClientCert and ClientKey identify this side, as PEM, for mutual TLS.
+	ClientCert, ClientKey []byte
+	// DomainName is the name in the engine's certificate, when it is not the
+	// URL's host.
+	DomainName string
+}
+
+func (c *TLSConfig) options() *host.Tls {
+	if c == nil {
+		return nil
+	}
+	return &host.Tls{CaCert: c.CACert, ClientCert: c.ClientCert, ClientKey: c.ClientKey, DomainName: c.DomainName}
+}
+
+// WorkerBuilder sets up a Worker. Make one with NewWorkerBuilder.
+type WorkerBuilder struct {
+	options   *host.HostOptions
+	logger    *slog.Logger
+	workflows []AnyWorkflow
+	tasks     []AnyTask
+	limited   bool
+	problems  []error
+}
+
+// NewWorkerBuilder sets up a worker for every workflow and task the program
+// defines:
+//
+//	worker, err := orcher.NewWorkerBuilder().
+//		ServerURL("http://localhost:50051").
+//		TaskQueue("orders").
+//		Build(ctx)
+//
+// A package that nothing else in the program imports is not part of it. Import
+// it for its definitions alone with import _ "shop/orders".
+func NewWorkerBuilder() *WorkerBuilder {
+	return &WorkerBuilder{
+		logger: slog.Default(),
+		options: &host.HostOptions{
+			Connection:             &host.ConnectOptions{Url: defaultServerURL, Namespace: defaultNamespace},
+			VersionId:              strings.TrimSpace(os.Getenv("ORCHER_VERSION_ID")),
+			MaxConcurrentWorkflows: defaultConcurrency,
+			MaxConcurrentTasks:     defaultConcurrency,
+			WorkflowPollers:        defaultPollers,
+			TaskPollers:            defaultPollers,
+			ShutdownGrace:          durationpb.New(defaultGraceTime),
+		},
+	}
+}
+
+// ServerURL is where the engine is. The default is http://localhost:50051.
+func (b *WorkerBuilder) ServerURL(url string) *WorkerBuilder {
+	b.options.Connection.Url = url
+	return b
+}
+
+// Namespace is the namespace the worker serves. The default is "default".
+func (b *WorkerBuilder) Namespace(namespace string) *WorkerBuilder {
+	b.options.Connection.Namespace = namespace
+	return b
+}
+
+// TaskQueue is the queue the worker takes its work from. It is required.
+func (b *WorkerBuilder) TaskQueue(queue string) *WorkerBuilder {
+	b.options.TaskQueue = queue
+	return b
+}
+
+// APIKey is sent with every call to the engine.
+func (b *WorkerBuilder) APIKey(key string) *WorkerBuilder {
+	b.options.Connection.ApiKey = key
+	return b
+}
+
+// OrganizationID names the organization, for an engine that serves several.
+func (b *WorkerBuilder) OrganizationID(id string) *WorkerBuilder {
+	b.options.Connection.OrganizationId = id
+	return b
+}
+
+// TLS is TLS beyond what an https URL gives by itself.
+func (b *WorkerBuilder) TLS(config TLSConfig) *WorkerBuilder {
+	b.options.Connection.Tls = config.options()
+	return b
+}
+
+// Identity is the worker's name as the engine shows it. The default is made
+// from the host's name and the process id.
+func (b *WorkerBuilder) Identity(identity string) *WorkerBuilder {
+	b.options.Identity = identity
+	return b
+}
+
+// VersionID is the release this code belongs to. The default is the
+// environment's ORCHER_VERSION_ID.
+func (b *WorkerBuilder) VersionID(id string) *WorkerBuilder {
+	b.options.VersionId = id
+	return b
+}
+
+// count checks a setting that must be at least least.
+func (b *WorkerBuilder) count(name string, n, least int) uint32 {
+	if n < least {
+		b.problems = append(b.problems, fmt.Errorf("%s must be at least %d, got %d", name, least, n))
+		return 0
+	}
+	return uint32(n)
+}
+
+// MaxConcurrentWorkflows is how many workflows the worker runs at once. The
+// default is 100. A workflow that waits is not running.
+func (b *WorkerBuilder) MaxConcurrentWorkflows(n int) *WorkerBuilder {
+	b.options.MaxConcurrentWorkflows = b.count("MaxConcurrentWorkflows", n, 1)
+	return b
+}
+
+// MaxConcurrentTasks is how many tasks the worker runs at once. The default is
+// 100.
+func (b *WorkerBuilder) MaxConcurrentTasks(n int) *WorkerBuilder {
+	b.options.MaxConcurrentTasks = b.count("MaxConcurrentTasks", n, 1)
+	return b
+}
+
+// WorkflowPollerCount is how many requests for workflows are open at once. The
+// default is 4.
+func (b *WorkerBuilder) WorkflowPollerCount(n int) *WorkerBuilder {
+	b.options.WorkflowPollers = b.count("WorkflowPollerCount", n, 1)
+	return b
+}
+
+// TaskPollerCount is how many requests for tasks are open at once. The default
+// is 4.
+func (b *WorkerBuilder) TaskPollerCount(n int) *WorkerBuilder {
+	b.options.TaskPollers = b.count("TaskPollerCount", n, 1)
+	return b
+}
+
+// MaxLiveRuns is how many workflow runs keep their code in memory while they
+// wait, so that it goes on from there and is not replayed from the start. It
+// saves work for long runs, at the cost of what the code holds in memory. The
+// default is 0.
+func (b *WorkerBuilder) MaxLiveRuns(n int) *WorkerBuilder {
+	b.options.MaxLiveRuns = b.count("MaxLiveRuns", n, 0)
+	return b
+}
+
+// ShutdownGraceTime is how long a stopping worker lets running work finish.
+// The default is 30 seconds.
+func (b *WorkerBuilder) ShutdownGraceTime(d time.Duration) *WorkerBuilder {
+	if d < 0 {
+		b.problems = append(b.problems, fmt.Errorf("ShutdownGraceTime must not be negative, got %v", d))
+	}
+	b.options.ShutdownGrace = durationpb.New(d)
+	return b
+}
+
+// Logger is where the worker logs. The default is slog.Default().
+func (b *WorkerBuilder) Logger(logger *slog.Logger) *WorkerBuilder {
+	b.logger = logger
+	return b
+}
+
+// Workflows limits the worker to the workflows and tasks listed here and in
+// Tasks, for a program that runs several workers.
+func (b *WorkerBuilder) Workflows(workflows ...AnyWorkflow) *WorkerBuilder {
+	b.workflows, b.limited = append(b.workflows, workflows...), true
+	return b
+}
+
+// Tasks limits the worker to the tasks and workflows listed here and in
+// Workflows.
+func (b *WorkerBuilder) Tasks(tasks ...AnyTask) *WorkerBuilder {
+	b.tasks, b.limited = append(b.tasks, tasks...), true
+	return b
+}
+
+// Build makes the worker. It fails when the settings or the definitions are
+// not valid, and says everything that is wrong with them.
+func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	workflows, tasks := definitions.all()
+	if b.limited {
+		workflows, tasks = nil, nil
+		for _, w := range b.workflows {
+			if d := w.workflowDefinition(); !slices.Contains(workflows, d) {
+				workflows = append(workflows, d)
+			}
+		}
+		for _, t := range b.tasks {
+			if d := t.taskDefinition(); !slices.Contains(tasks, d) {
+				tasks = append(tasks, d)
+			}
+		}
+	}
+
+	problems := slices.Clone(b.problems)
+	if b.options.TaskQueue == "" {
+		problems = append(problems, errors.New("a worker needs a TaskQueue"))
+	}
+	if len(workflows)+len(tasks) == 0 {
+		problems = append(problems, errors.New("there is nothing to run: the program defines no workflow and no task. "+
+			`A package that is not imported is not part of it; import it with import _ "path/of/package"`))
+	}
+	options := proto.CloneOf(b.options)
+	sites := make(map[string]string)
+	check := func(what, name, site string, runs bool) {
+		switch first := sites[what+name]; {
+		case name == "":
+			problems = append(problems, fmt.Errorf("the %s defined at %s has no name", what, site))
+		case !runs:
+			problems = append(problems, fmt.Errorf("%s %q, defined at %s, has no function", what, name, site))
+		case first != "":
+			problems = append(problems, fmt.Errorf("%s %q is defined twice, at %s and at %s", what, name, first, site))
+		}
+		sites[what+name] = site
+	}
+	for _, d := range workflows {
+		check("workflow", d.name, d.site, d.run != nil)
+		options.WorkflowTypes = append(options.WorkflowTypes, d.name)
+	}
+	for _, d := range tasks {
+		check("task", d.name, d.site, d.run != nil)
+		options.TaskTypes = append(options.TaskTypes, d.name)
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("orcher: the worker cannot start: %w", errors.Join(problems...))
+	}
+
+	library, err := coreLibrary()
+	if err != nil {
+		return nil, err
+	}
+	options.SdkName, options.SdkVersion = sdkName, sdkVersion
+	options.ProtocolVersion = protocolVersion
+	options.StepIds = []kernel.StepIdScheme{kernel.StepIdScheme_STEP_ID_SCHEME_KERNEL}
+	options.KernelHoldsLiveRuns = options.MaxLiveRuns > 0
+	options.VerifyActivations = true
+	return &Worker{
+		library:   library,
+		options:   options,
+		log:       b.logger,
+		workflows: workflows,
+		tasks:     tasks,
+		stopping:  make(chan struct{}),
+		stopped:   make(chan struct{}),
+	}, nil
+}
+
+// Worker runs workflows and tasks.
+type Worker struct {
+	library   *core.API
+	options   *host.HostOptions
+	log       *slog.Logger
+	workflows []*workflowDefinition
+	tasks     []*taskDefinition
+
+	mu        sync.Mutex
+	instances []any
+	running   bool
+
+	stopOnce sync.Once
+	stopping chan struct{}
+	stopped  chan struct{}
+}
+
+// RegisterTaskInstance gives the worker the value to call a type's tasks on,
+// those defined with TaskMethod. It is called before Run.
+func (w *Worker) RegisterTaskInstance(instance any) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.running {
+		return errors.New("orcher: RegisterTaskInstance was called after Run")
+	}
+	given := reflect.TypeOf(instance)
+	if given == nil {
+		return errors.New("orcher: RegisterTaskInstance was given nil")
+	}
+	for _, other := range w.instances {
+		if reflect.TypeOf(other) == given {
+			return fmt.Errorf("orcher: the worker already has a %v", given)
+		}
+	}
+	used := false
+	for _, d := range w.tasks {
+		used = used || d.receiver != nil && given.AssignableTo(d.receiver)
+	}
+	if !used {
+		return fmt.Errorf("orcher: no task of this worker is a method of %v", given)
+	}
+	w.instances = append(w.instances, instance)
+	return nil
+}
+
+// receivers is the value each task that is a method is called on.
+func (w *Worker) receivers() (map[string]any, error) {
+	receivers := make(map[string]any)
+	var problems []error
+	for _, d := range w.tasks {
+		if d.receiver == nil {
+			continue
+		}
+		for _, instance := range w.instances {
+			if reflect.TypeOf(instance).AssignableTo(d.receiver) {
+				receivers[d.name] = instance
+				break
+			}
+		}
+		if receivers[d.name] == nil {
+			problems = append(problems, fmt.Errorf("task %q is a method of %v; give the worker one with RegisterTaskInstance", d.name, d.receiver))
+		}
+	}
+	return receivers, errors.Join(problems...)
+}
+
+// Run takes work and runs it until ctx ends or Shutdown is called, then stops:
+// it takes no more, and lets what is running finish within the grace time. It
+// returns nil after a stop that was asked for.
+func (w *Worker) Run(ctx context.Context) error {
+	w.mu.Lock()
+	if w.running {
+		w.mu.Unlock()
+		return errors.New("orcher: the worker was already run; build another")
+	}
+	receivers, err := w.receivers()
+	if err != nil {
+		w.mu.Unlock()
+		return fmt.Errorf("orcher: the worker cannot start: %w", err)
+	}
+	w.running = true
+	w.mu.Unlock()
+	defer close(w.stopped)
+
+	options, err := proto.Marshal(w.options)
+	if err != nil {
+		return err
+	}
+	running, err := w.library.StartHost(ctx, options)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return coreFailure(err)
+	}
+	w.log.Info("worker started", "task_queue", w.options.TaskQueue,
+		"workflows", w.options.WorkflowTypes, "tasks", w.options.TaskTypes)
+
+	// Tasks go on after ctx ends, for the grace time.
+	work, giveUp := context.WithCancel(context.WithoutCancel(ctx))
+	defer giveUp()
+	workflows := newWorkflowRunner(w.workflows, w.log)
+	workflows.checkpoint = func(progress *kernel.RunActivationResult) {
+		data, err := proto.Marshal(progress)
+		if err == nil {
+			err = running.Checkpoint(data)
+		}
+		if err != nil {
+			// It is recorded with the activation's answer all the same.
+			w.log.Debug("a step's value was not recorded early", "error", coreFailure(err))
+		}
+	}
+	tasks := &tasksRunner{
+		tasks:     make(map[string]*taskDefinition, len(w.tasks)),
+		receivers: receivers,
+		host:      running,
+		log:       w.log,
+	}
+	for _, d := range w.tasks {
+		tasks.tasks[d.name] = d
+	}
+
+	var pulls, handlers sync.WaitGroup
+	if len(w.workflows) > 0 {
+		pulls.Go(func() {
+			w.pull(&handlers, w.options.MaxConcurrentWorkflows, running.NextActivation, func(data []byte) error {
+				var activation kernel.RunActivation
+				if err := proto.Unmarshal(data, &activation); err != nil {
+					return err
+				}
+				result, err := proto.Marshal(workflows.answer(&activation))
+				if err != nil {
+					return err
+				}
+				return running.CompleteActivation(result)
+			})
+		})
+	}
+	if len(w.tasks) > 0 {
+		pulls.Go(func() {
+			w.pull(&handlers, w.options.MaxConcurrentTasks, running.NextTask, func(data []byte) error {
+				var assignment host.TaskAssignment
+				if err := proto.Unmarshal(data, &assignment); err != nil {
+					return err
+				}
+				outcome, err := proto.Marshal(tasks.run(work, &assignment))
+				if err != nil {
+					return err
+				}
+				return running.CompleteTask(outcome)
+			})
+		})
+	}
+
+	select {
+	case <-ctx.Done():
+	case <-w.stopping:
+	}
+	w.log.Info("worker stopping", "task_queue", w.options.TaskQueue)
+	err = running.Shutdown()
+	pulls.Wait()
+	giveUp()
+	settled := make(chan struct{})
+	go func() {
+		handlers.Wait()
+		tasks.watches.Wait()
+		workflows.dropAll()
+		running.Free()
+		close(settled)
+	}()
+	select {
+	case <-settled:
+	case <-time.After(settleTime):
+		w.log.Warn("the worker stopped while tasks were still running; they do not stop when their context ends")
+	}
+	if err != nil {
+		return coreFailure(err)
+	}
+	w.log.Info("worker stopped", "task_queue", w.options.TaskQueue)
+	return nil
+}
+
+// pull takes work with next, as much at once as limit, and handles each piece
+// on its own goroutine, until the host has stopped.
+func (w *Worker) pull(handlers *sync.WaitGroup, limit uint32, next func() ([]byte, error), handle func([]byte) error) {
+	slots := make(chan struct{}, limit)
+	for {
+		slots <- struct{}{}
+		data, err := next()
+		if errors.Is(err, core.ErrEnded) {
+			return
+		}
+		if err != nil {
+			w.log.Error("taking work failed", "error", coreFailure(err))
+			<-slots
+			time.Sleep(time.Second)
+			continue
+		}
+		handlers.Go(func() {
+			defer func() { <-slots }()
+			if err := handle(data); err != nil {
+				w.log.Error("handing work back failed", "error", coreFailure(err))
+			}
+		})
+	}
+}
+
+// Shutdown stops the worker as Run's ctx ending does, and waits until it has
+// stopped or ctx ends.
+func (w *Worker) Shutdown(ctx context.Context) error {
+	w.stopOnce.Do(func() { close(w.stopping) })
+	w.mu.Lock()
+	running := w.running
+	w.mu.Unlock()
+	if !running {
+		return nil
+	}
+	select {
+	case <-w.stopped:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

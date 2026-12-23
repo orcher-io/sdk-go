@@ -18,3 +18,13 @@ a Rust toolchain:
 cargo build --release --manifest-path internal/core/testlib/Cargo.toml
 go test -race ./...
 ```
+
+Two more tests need parts of the platform, and are skipped without them:
+
+| Test | Needs |
+| --- | --- |
+| `TestRecordedRuns` replays the runs sdk-core recorded | `ORCHER_VERIFY`: sdk-core's `orcher-verify` program |
+| `TestOnAnEngine` runs a worker and a client | `ORCHER_TEST_SERVER`: an engine's URL, and `ORCHER_CORE_LIBRARY`: the core library |
+
+`scripts/protos.sh` generates `internal/proto` from a checkout of the protos
+repository.
