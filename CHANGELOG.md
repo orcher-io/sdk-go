@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1](https://github.com/orcher-io/sdk-go/compare/v0.1.0...v0.1.1) (2026-12-24)
+
+
+### Features
+
+* **deps:** move to sdk-core 0.28.1 ([#19](https://github.com/orcher-io/sdk-go/issues/19)) ([4601411](https://github.com/orcher-io/sdk-go/commit/4601411560de58ca814e2b7c208e5d420593bd59))
+
+
+### Changes
+
+* move internals and tests out of the root folder ([#16](https://github.com/orcher-io/sdk-go/issues/16)) ([29583a5](https://github.com/orcher-io/sdk-go/commit/29583a5dc2d32216b241be015da9eecdbd75d053))
+* move the run engine and the tests out of the root folder ([29583a5](https://github.com/orcher-io/sdk-go/commit/29583a5dc2d32216b241be015da9eecdbd75d053))
+
 ## 0.1.0 (2026-12-23)
 
 
