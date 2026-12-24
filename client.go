@@ -25,7 +25,9 @@ type ClientConfig struct {
 	// Namespace is the namespace the client works in. The default is
 	// "default".
 	Namespace string
-	// APIKey is sent with every call.
+	// APIKey is sent with every call. To another machine it is sent only over
+	// https, unless the environment variable ORCHER_ALLOW_PLAINTEXT_CREDENTIALS
+	// is true when the program starts.
 	APIKey string
 	// OrganizationID names the organization, for an engine that serves
 	// several.

@@ -883,9 +883,9 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "orcher-proto"
-version = "0.32.0"
+version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f3483a162fdc39e1592ff9166ebf5c7afdeb66b8a56043d8acb8f5eeae7bbfb"
+checksum = "682d6aac9cf138f8a87a7d150569a978d1e0252f9db0b9e62bbc3cdace92df70"
 dependencies = [
  "prost",
  "prost-types",
@@ -897,9 +897,9 @@ dependencies = [
 
 [[package]]
 name = "orcher-sdk-core"
-version = "0.27.1"
+version = "0.28.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a7a13d2f56dedd3766f31f87d9c95334cdf869d9fb389d779de88ad120d36aa"
+checksum = "a254aef8a19f9293eee77f4a277b51781a1c3bfac2c0ee62331da463381012a5"
 dependencies = [
  "aes-gcm",
  "anyhow",
