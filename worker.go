@@ -125,7 +125,9 @@ func (b *WorkerBuilder) TaskQueue(queue string) *WorkerBuilder {
 	return b
 }
 
-// APIKey is sent with every call to the engine.
+// APIKey is sent with every call to the engine. To another machine it is sent
+// only over https, unless the environment variable
+// ORCHER_ALLOW_PLAINTEXT_CREDENTIALS is true when the program starts.
 func (b *WorkerBuilder) APIKey(key string) *WorkerBuilder {
 	b.options.Connection.ApiKey = key
 	return b

@@ -147,10 +147,10 @@ const (
 type ListWorkflowsOptions struct {
 	WorkflowType string
 	TaskQueue    string
-	// Statuses lists those in any of these. An engine as of 0.7.15 uses only
+	// Statuses lists those in any of these. An engine before 0.7.16 uses only
 	// the first.
 	Statuses []WorkflowStatus
-	// Order is StartTimeDescending by default. An engine as of 0.7.15 knows no
+	// Order is StartTimeDescending by default. An engine before 0.7.16 knows no
 	// other.
 	Order ListOrder
 	// PageSize is at most how many a page has. The default is the engine's.
