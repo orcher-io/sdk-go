@@ -33,6 +33,7 @@ func init() {
 		return nil
 	}
 	bridge.Runs = func(workflow any) bool { return workflow.(AnyWorkflow).workflowDefinition().run != nil }
+	bridge.CoreFailure = coreFailure
 	bridge.RetryPolicy = func(policy any) *kernel.RetryPolicy { return policy.(RetryPolicy).kernel() }
 	bridge.Failure = failureOf
 	bridge.TaskContext = func(ctx context.Context, assignment *host.TaskAssignment, h bridge.TaskHost) (any, func()) {

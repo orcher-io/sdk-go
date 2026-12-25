@@ -479,6 +479,11 @@ func TestConfirmOrder(t *testing.T) {
 
 It also tests a task (`RunTask`) or an actor (`NewTestActor`) on its own.
 
+`orchertest.ReplayHistories("histories")` checks a change to a workflow against
+real runs before you deploy it. Save the open runs with `orcher workflow export
+--out histories`; its report's `AssertReplays(t)` fails the test and names each
+run that could not go on with the new code.
+
 </details>
 
 <br />
