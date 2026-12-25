@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/orcher-io/sdk-go/compare/v0.1.1...v0.1.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* describe settings in one short line when they are printed ([#20](https://github.com/orcher-io/sdk-go/issues/20)) ([f35aa7b](https://github.com/orcher-io/sdk-go/commit/f35aa7beba300a81fa1e05edb54d75d143e11746))
+
 ## [0.1.1](https://github.com/orcher-io/sdk-go/compare/v0.1.0...v0.1.1) (2026-12-24)
 
 
