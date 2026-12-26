@@ -40,6 +40,16 @@ type Encryption struct {
 	// DecryptionKeys are keys that are no longer used to encrypt, by id, to
 	// read what they encrypted.
 	DecryptionKeys map[string][]byte `json:"-"`
+	// RejectUnencrypted refuses a payload that is not encrypted. Otherwise it
+	// is read as it is, so that runs from before there was encryption go on;
+	// but then whoever can write to the engine's storage can put a value of
+	// their own in the place of an encrypted one. Set it once every open run,
+	// client and worker encrypts. A refused payload is treated like one that
+	// cannot be decrypted.
+	//
+	// A missing value and null are still read, so do not take a missing value
+	// for a yes.
+	RejectUnencrypted bool
 }
 
 // GenerateEncryptionKey makes a random key for Encryption.
@@ -51,7 +61,8 @@ func GenerateEncryptionKey() []byte {
 
 // String describes the encryption without its keys.
 func (e Encryption) String() string {
-	return fmt.Sprintf("Encryption(key hidden, id %q, also decrypts %q)", e.KeyID, slices.Sorted(maps.Keys(e.DecryptionKeys)))
+	return fmt.Sprintf("Encryption(key hidden, id %q, also decrypts %q, rejects unencrypted %v)",
+		e.KeyID, slices.Sorted(maps.Keys(e.DecryptionKeys)), e.RejectUnencrypted)
 }
 
 // GoString is String.
@@ -113,6 +124,7 @@ func payloadSeal(encryption *Encryption, compression Compression) (*host.Payload
 			return nil, err
 		}
 		seal.EncryptionKey, seal.KeyId, seal.DecryptionKeys = encryption.Key, encryption.KeyID, encryption.DecryptionKeys
+		seal.RejectUnencrypted = encryption.RejectUnencrypted
 	}
 	return seal, nil
 }
