@@ -32,6 +32,9 @@ type API struct {
 	clientConnect func(runtime uintptr, options *byte, length uintptr, client *uintptr, failure *buffer) int64
 	clientFree    func(client uintptr)
 	clientCall    func(client uintptr, id uint64, call *byte, length uintptr) int32
+
+	logNext  func(runtime uintptr, id uint64) int32
+	logLevel func(level int32) int32
 }
 
 // buffer is the library's OrcherBytes, field for field.
@@ -70,6 +73,8 @@ func Open(image []byte) (*API, error) {
 		{"orcher_client_connect", &a.clientConnect},
 		{"orcher_client_free", &a.clientFree},
 		{"orcher_client_call", &a.clientCall},
+		{"orcher_log_next", &a.logNext},
+		{"orcher_log_level", &a.logLevel},
 	} {
 		if err := lib.Bind(f.name, f.fn); err != nil {
 			return nil, err
@@ -242,3 +247,13 @@ func (c *Client) Call(ctx context.Context, call []byte) ([]byte, error) {
 
 // Free frees the client, which must have no call running.
 func (c *Client) Free() { c.api.clientFree(c.handle) }
+
+// NextLog waits for a line of the library's own log: an encoded LogRecord. One
+// call at a time is to wait for it.
+func (a *API) NextLog() ([]byte, error) {
+	answer, err := a.lib.Call(context.Background(), func(id uint64) int32 { return a.logNext(a.lib.runtime, id) })
+	return answer.Data, err
+}
+
+// LogLevel sets the least severe level that the library logs, a LogLevel.
+func (a *API) LogLevel(level int32) { a.logLevel(level) }

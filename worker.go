@@ -249,6 +249,11 @@ func (b *WorkerBuilder) ShutdownGraceTime(d time.Duration) *WorkerBuilder {
 }
 
 // Logger is where the worker logs. The default is slog.Default().
+//
+// The Rust core that connects to the engine logs there too, warnings and
+// errors, or more if the logger takes debug lines. A program has one core: when
+// several workers run, its lines go to the logger of the one that started last,
+// and with none running to slog.Default().
 func (b *WorkerBuilder) Logger(logger *slog.Logger) *WorkerBuilder {
 	b.logger = logger
 	return b
@@ -358,7 +363,7 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 		return nil, fmt.Errorf("orcher: the worker cannot start: %w", errors.Join(problems...))
 	}
 
-	library, err := core.Shared()
+	library, err := coreLibrary()
 	if err != nil {
 		return nil, err
 	}
@@ -476,6 +481,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer coreLogs.add(w.library, w.log)()
 	running, err := w.library.StartHost(ctx, options)
 	if err != nil {
 		if ctx.Err() != nil {
