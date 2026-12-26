@@ -402,7 +402,9 @@ func encrypted(ctx context.Context, key []byte) (*orcher.Client, *orcher.Worker,
 }
 ```
 
-Names, ids and error messages are not encrypted.
+Names, ids and error messages are not encrypted. Once every client, worker and
+open run encrypts, set `RejectUnencrypted` too: a payload that is not encrypted
+is then refused, and no longer read as it is.
 
 </details>
 
