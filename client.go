@@ -55,7 +55,7 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orcher: %w", err)
 	}
-	library, err := core.Shared()
+	library, err := coreLibrary()
 	if err != nil {
 		return nil, err
 	}
