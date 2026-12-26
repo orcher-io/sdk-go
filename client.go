@@ -251,10 +251,16 @@ const (
 	StatusTerminated
 	StatusTimedOut
 	StatusRestartedFresh
+	// StatusReset is a run that was reset. The workflow goes on in a new run.
+	StatusReset
+	// StatusPending is a run that no worker has taken yet.
+	StatusPending
+	// StatusUnknown is a status that this version of the SDK does not know.
+	StatusUnknown
 )
 
 func (s WorkflowStatus) String() string {
-	names := [...]string{"UNSPECIFIED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT", "RESTARTED_FRESH"}
+	names := [...]string{"UNSPECIFIED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT", "RESTARTED_FRESH", "RESET", "PENDING", "UNKNOWN"}
 	if s < 0 || int(s) >= len(names) {
 		return names[0]
 	}
