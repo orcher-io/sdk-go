@@ -181,6 +181,12 @@ func TestEncryptionIsChecked(t *testing.T) {
 	if seal, err := payloadSeal(good, Gzip); err != nil || seal.GetKeyId() != "new" || seal.GetCompression() != host.PayloadCompression_PAYLOAD_COMPRESSION_GZIP {
 		t.Errorf("got %v", err)
 	}
+	if seal, _ := payloadSeal(good, NoCompression); seal.GetRejectUnencrypted() {
+		t.Error("unencrypted payloads are refused, unasked")
+	}
+	if seal, err := payloadSeal(&Encryption{Key: key, RejectUnencrypted: true}, NoCompression); err != nil || !seal.GetRejectUnencrypted() {
+		t.Errorf("unencrypted payloads are not refused: %v", err)
+	}
 	if seal, err := payloadSeal(nil, NoCompression); seal != nil || err != nil {
 		t.Errorf("neither: %v, %v", seal, err)
 	}

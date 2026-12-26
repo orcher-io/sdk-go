@@ -95,3 +95,65 @@ func TestEncryptionAndAPluginOnAnEngine(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectUnencryptedOnAnEngine(t *testing.T) {
+	server := engineServer(t)
+	repeats := orcher.Workflow("engine-repeats", func(_ *orcher.WorkflowContext, said string) (string, error) { return said, nil })
+	key := orcher.GenerateEncryptionKey()
+	reads := &orcher.Encryption{Key: key, KeyID: "k"}
+	rejects := &orcher.Encryption{Key: key, KeyID: "k", RejectUnencrypted: true}
+	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
+	queues := make(map[*orcher.Encryption]string)
+	for _, encryption := range []*orcher.Encryption{nil, reads, rejects} {
+		queues[encryption] = "go-" + unique()
+		runWorker(t, ctx, orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queues[encryption]).Workflows(repeats).Encryption(encryption))
+	}
+	connect := func(encryption *orcher.Encryption) *orcher.Client {
+		client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: server, Encryption: encryption})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	start := func(client *orcher.Client, queue string) string {
+		handle, err := client.StartWorkflow(ctx, repeats, "hello", orcher.StartWorkflowOptions{TaskQueue: queue})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return handle.WorkflowID()
+	}
+	plain, strict := connect(nil), connect(rejects)
+
+	// What is encrypted is read as before.
+	id := start(strict, queues[rejects])
+	if got, err := strict.GetWorkflowHandle(repeats, id).Result(ctx); got != "hello" || err != nil {
+		t.Errorf("encrypted: %q, %v", got, err)
+	}
+	// A result that is not encrypted.
+	id = start(plain, queues[nil])
+	if got, err := connect(reads).GetWorkflowHandle(repeats, id).Result(ctx); got != "hello" || err != nil {
+		t.Errorf("a client that reads both: %q, %v", got, err)
+	}
+	if got, err := strict.GetWorkflowHandle(repeats, id).Result(ctx); got != "" || err == nil {
+		t.Errorf("a client that rejects what is not encrypted read %q, %v", got, err)
+	} else {
+		t.Log(err)
+	}
+	// An input that is not encrypted.
+	id = start(plain, queues[reads])
+	if got, err := strict.GetWorkflowHandle(repeats, id).Result(ctx); got != "hello" || err != nil {
+		t.Errorf("a worker that reads both: %q, %v", got, err)
+	}
+	id = start(plain, queues[rejects])
+	short, done := context.WithTimeout(ctx, 3*time.Second)
+	defer done()
+	if got, err := strict.GetWorkflowHandle(repeats, id).Result(short); got != "" || err == nil {
+		t.Errorf("a worker that rejects what is not encrypted ran it: %q, %v", got, err)
+	} else {
+		t.Log(err)
+	}
+	if err := plain.GetWorkflowHandle(repeats, id).Cancel(ctx); err != nil {
+		t.Errorf("cancelling it: %v", err)
+	}
+}
