@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.3](https://github.com/orcher-io/sdk-go/compare/v0.1.2...v0.1.3) (2026-12-26)
+
+
+### Features
+
+* **deps:** move to sdk-core 0.29.0 ([#24](https://github.com/orcher-io/sdk-go/issues/24)) ([3af9fb7](https://github.com/orcher-io/sdk-go/commit/3af9fb75a8d3e37a9b0e6d3e9c14fb26e53d36b7))
+
+
+### Documentation
+
+* link the Discord server ([#22](https://github.com/orcher-io/sdk-go/issues/22)) ([197bdf2](https://github.com/orcher-io/sdk-go/commit/197bdf2eafad3943f7b8388eb560c99c8859ce41))
+
 ## [0.1.2](https://github.com/orcher-io/sdk-go/compare/v0.1.1...v0.1.2) (2026-12-25)
 
 
