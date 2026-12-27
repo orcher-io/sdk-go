@@ -240,7 +240,7 @@ func (r *ReplayReport) AssertReplays(t interface {
 func (r *ReplayReport) String() string {
 	failures := r.Failures()
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d runs replayed, %d did not replay", len(r.Runs), len(failures))
+	fmt.Fprintf(&b, "%d runs checked, %d did not replay", len(r.Runs), len(failures))
 	for _, run := range failures {
 		b.WriteString("\n" + run.String())
 	}

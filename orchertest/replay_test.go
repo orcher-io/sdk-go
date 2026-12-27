@@ -75,7 +75,7 @@ func TestReplayHistories(t *testing.T) {
 	if got := outcomes(report); got != "done replays, sleeping replays, waiting replays" {
 		t.Error(got)
 	}
-	if got := report.String(); got != "3 runs replayed, 0 did not replay" {
+	if got := report.String(); got != "3 runs checked, 0 did not replay" {
 		t.Error(got)
 	}
 	for _, run := range report.Runs {
