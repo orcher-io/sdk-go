@@ -570,6 +570,9 @@ func (c *RestartFreshCall) RetryPolicy(policy RetryPolicy) *RestartFreshCall {
 // change, and true for every other. patchID is unique within the workflow.
 // Once no run from before the change is left, the old side can go.
 //
+// It needs engine 0.7.12 or later. An older engine refuses the run's progress,
+// and the run never finishes.
+//
 // It panics when patchID is empty, or where the context cannot be used.
 func (c *WorkflowContext) Patched(patchID string) bool {
 	r := c.run
