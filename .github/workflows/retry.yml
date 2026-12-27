@@ -55,8 +55,10 @@ jobs:
           # Re-run the starved jobs of run $1.
           retry() {
             local run=$1 jobs job conclusion failed=0 starved=()
+            # CI's `check` job fails whenever another one does, and runs again
+            # after it, so it is no failure of its own.
             jobs=$(gh api "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100" \
-              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.conclusion)"') || return 1
+              --jq '.jobs[] | select(.name != "check") | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.conclusion)"') || return 1
             while read -r job conclusion; do
               [[ -n $job ]] || continue
               if [[ $conclusion == cancelled ]] && gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' \
