@@ -19,7 +19,7 @@ env:
   TESTLIB: internal/core/testlib/Cargo.toml
 
 jobs:
-  check:
+  code:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,12 +48,39 @@ jobs:
       - run: cargo build --manifest-path "$TESTLIB" --release
       - run: go test -race ./...
 
+  # GitHub runs few Mac jobs at a time, so a pull request waits for one only
+  # when it changes how the library is loaded and called. A release pull
+  # request always does, as merging it publishes the version, and so does a run
+  # started by hand, which is how a release branch gets its CI.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      systems: ${{ steps.scope.outputs.systems }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          others='"ubuntu-24.04","ubuntu-24.04-arm","windows-2025"'
+          macs='"macos-15","macos-15-intel"'
+          if [ -n "$BASE" ] && [[ $HEAD_BRANCH != release-please--* ]] && git diff --quiet "$BASE...HEAD" -- \
+            internal/core internal/prebuilt go.mod .github/workflows/ci.yml; then
+            echo "systems=[$others]" >> "$GITHUB_OUTPUT"
+          else
+            echo "systems=[$others,$macs]" >> "$GITHUB_OUTPUT"
+          fi
+
   # The library runs inside Go on every platform it ships for.
   platform:
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+        os: ${{ fromJSON(needs.scope.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     env:
       CGO_ENABLED: "0"
@@ -111,3 +138,20 @@ jobs:
             sh -c 'flags="-I /lib/ld-musl-${{ matrix.arch }}.so.1" &&
               go test -v -tags orcher_musl -ldflags "$flags" ./... &&
               go test -v -tags orcher_musl -ldflags "$flags" -run TestUnderLoad ./internal/core -args -soak 60s'
+
+  # The one check main's rules require: every job above passed. A Go release is
+  # published by its tag, so this is what holds a release back until it has
+  # passed on a Mac.
+  check:
+    needs: [code, scope, platform, alpine]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
