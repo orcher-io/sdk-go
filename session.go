@@ -28,16 +28,10 @@ type SessionOptions struct {
 	// ExecutionTimeout is how long the session may last. Its worker closes it
 	// then, even if its tasks still run. The default is 10 minutes.
 	ExecutionTimeout time.Duration
-	// MaxConcurrentTasks is how many of the session's tasks may run at once.
-	// The default is 1.
-	MaxConcurrentTasks int
-	// HeartbeatInterval is how often the session's worker says it is alive.
-	// The default is 5 seconds.
-	HeartbeatInterval time.Duration
 }
 
 func (o SessionOptions) valid() error {
-	if o.CreationTimeout < 0 || o.ExecutionTimeout < 0 || o.HeartbeatInterval < 0 || o.MaxConcurrentTasks < 0 {
+	if o.CreationTimeout < 0 || o.ExecutionTimeout < 0 {
 		return errors.New("orcher: SessionOptions has a field below zero")
 	}
 	return nil
@@ -53,11 +47,9 @@ func orDuration(d, byDefault time.Duration) time.Duration {
 // createSessionInput and the other two are what the session tasks take and
 // return.
 type createSessionInput struct {
-	SessionID           string `json:"session_id"`
-	CreationTimeoutMS   int64  `json:"creation_timeout_ms"`
-	ExecutionTimeoutMS  int64  `json:"execution_timeout_ms"`
-	MaxConcurrentTasks  int    `json:"max_concurrent_tasks"`
-	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
+	SessionID          string `json:"session_id"`
+	CreationTimeoutMS  int64  `json:"creation_timeout_ms"`
+	ExecutionTimeoutMS int64  `json:"execution_timeout_ms"`
 }
 
 type completeSessionInput struct {
@@ -104,11 +96,9 @@ func (c *WorkflowContext) CreateSession(options SessionOptions) (*SessionContext
 		return createSessionInput{
 			// A worker tells its sessions apart by this, whichever run they
 			// are of.
-			SessionID:           fmt.Sprintf("%s_session_%d", c.RunID(), sequence),
-			CreationTimeoutMS:   wait.Milliseconds(),
-			ExecutionTimeoutMS:  orDuration(options.ExecutionTimeout, 10*time.Minute).Milliseconds(),
-			MaxConcurrentTasks:  max(options.MaxConcurrentTasks, 1),
-			HeartbeatIntervalMS: orDuration(options.HeartbeatInterval, 5*time.Second).Milliseconds(),
+			SessionID:          fmt.Sprintf("%s_session_%d", c.RunID(), sequence),
+			CreationTimeoutMS:  wait.Milliseconds(),
+			ExecutionTimeoutMS: orDuration(options.ExecutionTimeout, 10*time.Minute).Milliseconds(),
 		}
 	})
 	info, err := (&TaskCall[sessionInfo]{call: create, name: createSessionTask}).Get()
