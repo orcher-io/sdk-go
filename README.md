@@ -48,6 +48,8 @@ The program needs an image with a C library, such as `debian` or
 build with `-tags orcher_musl -ldflags '-I /lib/ld-musl-x86_64.so.1'`
 (`aarch64` on arm64).
 
+[UPGRADING.md](UPGRADING.md) lists what each release changes for your code.
+
 The core library is part of the program, and nothing is downloaded when it
 runs. Set `ORCHER_CORE_LIBRARY` to the path of another one to use that instead.
 
