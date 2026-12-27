@@ -79,6 +79,9 @@ func TestLookingAtWorkflowsOnAnEngine(t *testing.T) {
 	if err != nil || run == "" || run == last.RunID() {
 		t.Fatalf("reset to %q, %v", run, err)
 	}
+	if status, err := client.GetWorkflowHandle(engineIdles, last.WorkflowID()).ForRun(last.RunID()).Status(ctx); status != orcher.StatusReset || err != nil {
+		t.Errorf("the run that was reset is %v, %v", status, err)
+	}
 	again := client.GetWorkflowHandle(engineIdles, last.WorkflowID()).ForRun(run)
 	if err := again.SendEvent(ctx, "go", "went again"); err != nil {
 		t.Fatal(err)

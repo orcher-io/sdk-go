@@ -165,19 +165,29 @@ const (
 	WorkflowStatus_WORKFLOW_STATUS_TERMINATED      WorkflowStatus = 5
 	WorkflowStatus_WORKFLOW_STATUS_TIMED_OUT       WorkflowStatus = 6
 	WorkflowStatus_WORKFLOW_STATUS_RESTARTED_FRESH WorkflowStatus = 7
+	// Terminal: the run was reset, and the workflow carries on in a new run.
+	WorkflowStatus_WORKFLOW_STATUS_RESET WorkflowStatus = 8
+	// Submitted and not yet claimed by a worker. Not terminal.
+	WorkflowStatus_WORKFLOW_STATUS_PENDING WorkflowStatus = 9
+	// The engine reported a status this client does not know. Neither terminal
+	// nor running. UNSPECIFIED, by contrast, means no status was given.
+	WorkflowStatus_WORKFLOW_STATUS_UNKNOWN WorkflowStatus = 10
 )
 
 // Enum value maps for WorkflowStatus.
 var (
 	WorkflowStatus_name = map[int32]string{
-		0: "WORKFLOW_STATUS_UNSPECIFIED",
-		1: "WORKFLOW_STATUS_RUNNING",
-		2: "WORKFLOW_STATUS_COMPLETED",
-		3: "WORKFLOW_STATUS_FAILED",
-		4: "WORKFLOW_STATUS_CANCELLED",
-		5: "WORKFLOW_STATUS_TERMINATED",
-		6: "WORKFLOW_STATUS_TIMED_OUT",
-		7: "WORKFLOW_STATUS_RESTARTED_FRESH",
+		0:  "WORKFLOW_STATUS_UNSPECIFIED",
+		1:  "WORKFLOW_STATUS_RUNNING",
+		2:  "WORKFLOW_STATUS_COMPLETED",
+		3:  "WORKFLOW_STATUS_FAILED",
+		4:  "WORKFLOW_STATUS_CANCELLED",
+		5:  "WORKFLOW_STATUS_TERMINATED",
+		6:  "WORKFLOW_STATUS_TIMED_OUT",
+		7:  "WORKFLOW_STATUS_RESTARTED_FRESH",
+		8:  "WORKFLOW_STATUS_RESET",
+		9:  "WORKFLOW_STATUS_PENDING",
+		10: "WORKFLOW_STATUS_UNKNOWN",
 	}
 	WorkflowStatus_value = map[string]int32{
 		"WORKFLOW_STATUS_UNSPECIFIED":     0,
@@ -188,6 +198,9 @@ var (
 		"WORKFLOW_STATUS_TERMINATED":      5,
 		"WORKFLOW_STATUS_TIMED_OUT":       6,
 		"WORKFLOW_STATUS_RESTARTED_FRESH": 7,
+		"WORKFLOW_STATUS_RESET":           8,
+		"WORKFLOW_STATUS_PENDING":         9,
+		"WORKFLOW_STATUS_UNKNOWN":         10,
 	}
 )
 
@@ -3053,15 +3066,18 @@ type Namespace struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// `active`, `deprecated` or `deleted`.
-	Status              string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	Description         string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	OwnerEmail          string                 `protobuf:"bytes,4,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
+	Status      string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	OwnerEmail  string `protobuf:"bytes,4,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
+	// Deprecated: read retention_days. The period last stored.
 	RetentionPeriodDays int32                  `protobuf:"varint,5,opt,name=retention_period_days,json=retentionPeriodDays,proto3" json:"retention_period_days,omitempty"`
 	Data                map[string]string      `protobuf:"bytes,6,rep,name=data,proto3" json:"data,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	CreatedAt           *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt           *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Days ended runs and tasks are kept. Unset: the engine's own period.
+	RetentionDays *int32 `protobuf:"varint,9,opt,name=retention_days,json=retentionDays,proto3,oneof" json:"retention_days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Namespace) Reset() {
@@ -3150,15 +3166,26 @@ func (x *Namespace) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Namespace) GetRetentionDays() int32 {
+	if x != nil && x.RetentionDays != nil {
+		return *x.RetentionDays
+	}
+	return 0
+}
+
 // CreateNamespace creates a namespace. Answered with it.
 type CreateNamespace struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Name                string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description         string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	RetentionPeriodDays int32                  `protobuf:"varint,3,opt,name=retention_period_days,json=retentionPeriodDays,proto3" json:"retention_period_days,omitempty"`
-	OwnerEmail          string                 `protobuf:"bytes,4,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// Deprecated: set retention_days. Stored, not applied.
+	RetentionPeriodDays int32  `protobuf:"varint,3,opt,name=retention_period_days,json=retentionPeriodDays,proto3" json:"retention_period_days,omitempty"`
+	OwnerEmail          string `protobuf:"bytes,4,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
+	// Days ended runs and tasks are kept (more than 0). Unset: the engine's
+	// own period.
+	RetentionDays *int32 `protobuf:"varint,5,opt,name=retention_days,json=retentionDays,proto3,oneof" json:"retention_days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateNamespace) Reset() {
@@ -3217,6 +3244,13 @@ func (x *CreateNamespace) GetOwnerEmail() string {
 		return x.OwnerEmail
 	}
 	return ""
+}
+
+func (x *CreateNamespace) GetRetentionDays() int32 {
+	if x != nil && x.RetentionDays != nil {
+		return *x.RetentionDays
+	}
+	return 0
 }
 
 // GetNamespace asks for a namespace. Answered with it.
@@ -3372,16 +3406,20 @@ func (x *NamespacePage) GetTotal() int64 {
 	return 0
 }
 
-// UpdateNamespace changes a namespace. An empty field or a 0 leaves that
-// part as it is. Answered with the namespace.
+// UpdateNamespace changes a namespace. An empty field, a 0 or an unset
+// field leaves that part as it is. Answered with the namespace.
 type UpdateNamespace struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Name                string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description         string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	OwnerEmail          string                 `protobuf:"bytes,3,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
-	RetentionPeriodDays int32                  `protobuf:"varint,4,opt,name=retention_period_days,json=retentionPeriodDays,proto3" json:"retention_period_days,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	OwnerEmail  string                 `protobuf:"bytes,3,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
+	// Deprecated: set retention_days. More than 0 sets it; 0, no change.
+	RetentionPeriodDays int32 `protobuf:"varint,4,opt,name=retention_period_days,json=retentionPeriodDays,proto3" json:"retention_period_days,omitempty"`
+	// Unset: no change. More than 0 sets the namespace's own period; 0 makes
+	// it follow the engine's period again.
+	RetentionDays *int32 `protobuf:"varint,5,opt,name=retention_days,json=retentionDays,proto3,oneof" json:"retention_days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateNamespace) Reset() {
@@ -3438,6 +3476,13 @@ func (x *UpdateNamespace) GetOwnerEmail() string {
 func (x *UpdateNamespace) GetRetentionPeriodDays() int32 {
 	if x != nil {
 		return x.RetentionPeriodDays
+	}
+	return 0
+}
+
+func (x *UpdateNamespace) GetRetentionDays() int32 {
+	if x != nil && x.RetentionDays != nil {
+		return *x.RetentionDays
 	}
 	return 0
 }
@@ -3758,7 +3803,7 @@ const file_client_proto_rawDesc = "" +
 	"\atask_id\x18\x04 \x01(\tR\x06taskId\x12!\n" +
 	"\foperation_id\x18\x05 \x01(\tR\voperationId\x129\n" +
 	"\n" +
-	"written_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\twrittenAt\"\x98\x03\n" +
+	"written_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\twrittenAt\"\xd7\x03\n" +
 	"\tNamespace\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12 \n" +
@@ -3770,16 +3815,20 @@ const file_client_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x1a7\n" +
+	"updated_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12*\n" +
+	"\x0eretention_days\x18\t \x01(\x05H\x00R\rretentionDays\x88\x01\x01\x1a7\n" +
 	"\tDataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9c\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x11\n" +
+	"\x0f_retention_days\"\xdb\x01\n" +
 	"\x0fCreateNamespace\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x122\n" +
 	"\x15retention_period_days\x18\x03 \x01(\x05R\x13retentionPeriodDays\x12\x1f\n" +
 	"\vowner_email\x18\x04 \x01(\tR\n" +
-	"ownerEmail\"\"\n" +
+	"ownerEmail\x12*\n" +
+	"\x0eretention_days\x18\x05 \x01(\x05H\x00R\rretentionDays\x88\x01\x01B\x11\n" +
+	"\x0f_retention_days\"\"\n" +
 	"\fGetNamespace\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"N\n" +
 	"\x0eListNamespaces\x12\x1b\n" +
@@ -3790,13 +3839,15 @@ const file_client_proto_rawDesc = "" +
 	"\n" +
 	"namespaces\x18\x01 \x03(\v2\x1b.orcher.client.v1.NamespaceR\n" +
 	"namespaces\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\x9c\x01\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xdb\x01\n" +
 	"\x0fUpdateNamespace\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1f\n" +
 	"\vowner_email\x18\x03 \x01(\tR\n" +
 	"ownerEmail\x122\n" +
-	"\x15retention_period_days\x18\x04 \x01(\x05R\x13retentionPeriodDays\"(\n" +
+	"\x15retention_period_days\x18\x04 \x01(\x05R\x13retentionPeriodDays\x12*\n" +
+	"\x0eretention_days\x18\x05 \x01(\x05H\x00R\rretentionDays\x88\x01\x01B\x11\n" +
+	"\x0f_retention_days\"(\n" +
 	"\x12DeprecateNamespace\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"%\n" +
 	"\x0fDeleteNamespace\x12\x12\n" +
@@ -3825,7 +3876,7 @@ const file_client_proto_rawDesc = "" +
 	"\x18ERROR_CODE_UNIMPLEMENTED\x10\x13\x12\x18\n" +
 	"\x14ERROR_CODE_DATA_LOSS\x10\x14\x12\x17\n" +
 	"\x13ERROR_CODE_INTERNAL\x10\x15\x12\x16\n" +
-	"\x12ERROR_CODE_UNKNOWN\x10\x16*\x8c\x02\n" +
+	"\x12ERROR_CODE_UNKNOWN\x10\x16*\xe1\x02\n" +
 	"\x0eWorkflowStatus\x12\x1f\n" +
 	"\x1bWORKFLOW_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17WORKFLOW_STATUS_RUNNING\x10\x01\x12\x1d\n" +
@@ -3834,7 +3885,11 @@ const file_client_proto_rawDesc = "" +
 	"\x19WORKFLOW_STATUS_CANCELLED\x10\x04\x12\x1e\n" +
 	"\x1aWORKFLOW_STATUS_TERMINATED\x10\x05\x12\x1d\n" +
 	"\x19WORKFLOW_STATUS_TIMED_OUT\x10\x06\x12#\n" +
-	"\x1fWORKFLOW_STATUS_RESTARTED_FRESH\x10\a*\xd6\x01\n" +
+	"\x1fWORKFLOW_STATUS_RESTARTED_FRESH\x10\a\x12\x19\n" +
+	"\x15WORKFLOW_STATUS_RESET\x10\b\x12\x1b\n" +
+	"\x17WORKFLOW_STATUS_PENDING\x10\t\x12\x1b\n" +
+	"\x17WORKFLOW_STATUS_UNKNOWN\x10\n" +
+	"*\xd6\x01\n" +
 	"\rIdReusePolicy\x12\x1f\n" +
 	"\x1bID_REUSE_POLICY_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fID_REUSE_POLICY_ALLOW_DUPLICATE\x10\x01\x12/\n" +
@@ -4045,6 +4100,9 @@ func file_client_proto_init() {
 		(*ReadStream_Workflow)(nil),
 		(*ReadStream_Actor)(nil),
 	}
+	file_client_proto_msgTypes[30].OneofWrappers = []any{}
+	file_client_proto_msgTypes[31].OneofWrappers = []any{}
+	file_client_proto_msgTypes[35].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

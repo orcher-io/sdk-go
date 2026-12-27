@@ -22,6 +22,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -181,6 +182,65 @@ func (x Transport) Number() protoreflect.EnumNumber {
 // Deprecated: Use Transport.Descriptor instead.
 func (Transport) EnumDescriptor() ([]byte, []int) {
 	return file_host_proto_rawDescGZIP(), []int{2}
+}
+
+// LogLevel is a log event's severity, as tracing names it.
+type LogLevel int32
+
+const (
+	LogLevel_LOG_LEVEL_UNSPECIFIED LogLevel = 0
+	LogLevel_LOG_LEVEL_TRACE       LogLevel = 1
+	LogLevel_LOG_LEVEL_DEBUG       LogLevel = 2
+	LogLevel_LOG_LEVEL_INFO        LogLevel = 3
+	LogLevel_LOG_LEVEL_WARN        LogLevel = 4
+	LogLevel_LOG_LEVEL_ERROR       LogLevel = 5
+)
+
+// Enum value maps for LogLevel.
+var (
+	LogLevel_name = map[int32]string{
+		0: "LOG_LEVEL_UNSPECIFIED",
+		1: "LOG_LEVEL_TRACE",
+		2: "LOG_LEVEL_DEBUG",
+		3: "LOG_LEVEL_INFO",
+		4: "LOG_LEVEL_WARN",
+		5: "LOG_LEVEL_ERROR",
+	}
+	LogLevel_value = map[string]int32{
+		"LOG_LEVEL_UNSPECIFIED": 0,
+		"LOG_LEVEL_TRACE":       1,
+		"LOG_LEVEL_DEBUG":       2,
+		"LOG_LEVEL_INFO":        3,
+		"LOG_LEVEL_WARN":        4,
+		"LOG_LEVEL_ERROR":       5,
+	}
+)
+
+func (x LogLevel) Enum() *LogLevel {
+	p := new(LogLevel)
+	*p = x
+	return p
+}
+
+func (x LogLevel) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LogLevel) Descriptor() protoreflect.EnumDescriptor {
+	return file_host_proto_enumTypes[3].Descriptor()
+}
+
+func (LogLevel) Type() protoreflect.EnumType {
+	return &file_host_proto_enumTypes[3]
+}
+
+func (x LogLevel) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LogLevel.Descriptor instead.
+func (LogLevel) EnumDescriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{3}
 }
 
 // TaskAssignment is a task for the language to run.
@@ -1824,8 +1884,16 @@ type PayloadSeal struct {
 	// Keys no longer used to encrypt, by id, to open payloads they sealed.
 	DecryptionKeys map[string][]byte  `protobuf:"bytes,3,rep,name=decryption_keys,json=decryptionKeys,proto3" json:"decryption_keys,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Compression    PayloadCompression `protobuf:"varint,4,opt,name=compression,proto3,enum=orcher.host.v1.PayloadCompression" json:"compression,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The most the payloads of one message (an activation, a task, an actor
+	// operation) may open to in all, in bytes; a message over it is refused.
+	// 0 means sdk-core's default, 256 MiB.
+	MaxOpenedBytes uint64 `protobuf:"varint,5,opt,name=max_opened_bytes,json=maxOpenedBytes,proto3" json:"max_opened_bytes,omitempty"`
+	// Refuse any payload read that is not encrypted, instead of reading it as
+	// plain data, so a payload that skipped encryption is never used. Needs a
+	// key to read with: encryption_key or decryption_keys.
+	RejectUnencrypted bool `protobuf:"varint,6,opt,name=reject_unencrypted,json=rejectUnencrypted,proto3" json:"reject_unencrypted,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PayloadSeal) Reset() {
@@ -1884,6 +1952,20 @@ func (x *PayloadSeal) GetCompression() PayloadCompression {
 		return x.Compression
 	}
 	return PayloadCompression_PAYLOAD_COMPRESSION_NONE
+}
+
+func (x *PayloadSeal) GetMaxOpenedBytes() uint64 {
+	if x != nil {
+		return x.MaxOpenedBytes
+	}
+	return 0
+}
+
+func (x *PayloadSeal) GetRejectUnencrypted() bool {
+	if x != nil {
+		return x.RejectUnencrypted
+	}
+	return false
 }
 
 // HostOptions says what a worker host runs, and how.
@@ -2359,12 +2441,257 @@ func (x *PressureLimits) GetMaxCpu() float64 {
 	return 0
 }
 
+// LogRecord is one log event of the host, handed to the language the way work
+// is, for it to write through its own logging. Without them a language whose
+// host runs in-process (Java, Go) sees none of the host's warnings.
+type LogRecord struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How severe the event is.
+	Level LogLevel `protobuf:"varint,1,opt,name=level,proto3,enum=orcher.host.v1.LogLevel" json:"level,omitempty"`
+	// Where it was logged: the tracing target, such as
+	// `orcher_sdk_core::worker::poll`.
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// The event's message.
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// The event's other fields, each as text.
+	Fields map[string]string `protobuf:"bytes,4,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// When it was logged.
+	Time *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=time,proto3" json:"time,omitempty"`
+	// How many records were dropped just before this one because the queue
+	// of records the language had not taken yet was full.
+	DroppedBefore uint64 `protobuf:"varint,6,opt,name=dropped_before,json=droppedBefore,proto3" json:"dropped_before,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogRecord) Reset() {
+	*x = LogRecord{}
+	mi := &file_host_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogRecord) ProtoMessage() {}
+
+func (x *LogRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogRecord.ProtoReflect.Descriptor instead.
+func (*LogRecord) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *LogRecord) GetLevel() LogLevel {
+	if x != nil {
+		return x.Level
+	}
+	return LogLevel_LOG_LEVEL_UNSPECIFIED
+}
+
+func (x *LogRecord) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *LogRecord) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *LogRecord) GetFields() map[string]string {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+func (x *LogRecord) GetTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Time
+	}
+	return nil
+}
+
+func (x *LogRecord) GetDroppedBefore() uint64 {
+	if x != nil {
+		return x.DroppedBefore
+	}
+	return 0
+}
+
+// ReplayCheck is what replaying a recorded history found: every place the
+// workflow's code disagreed with it. Empty: the code replays the history.
+type ReplayCheck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Violations    []*ReplayViolation     `protobuf:"bytes,1,rep,name=violations,proto3" json:"violations,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplayCheck) Reset() {
+	*x = ReplayCheck{}
+	mi := &file_host_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplayCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplayCheck) ProtoMessage() {}
+
+func (x *ReplayCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplayCheck.ProtoReflect.Descriptor instead.
+func (*ReplayCheck) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ReplayCheck) GetViolations() []*ReplayViolation {
+	if x != nil {
+		return x.Violations
+	}
+	return nil
+}
+
+// ReplayViolation is one place the workflow's code disagreed with a recorded
+// history, as sdk-core's replay check reports it.
+type ReplayViolation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What disagreed, for example "command_type" or "task_type". Text rather
+	// than an enum, so a kind added later reaches older SDKs as it is.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// How bad it is, for example "error" or "warning". Text for the same
+	// reason as kind.
+	Severity string `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`
+	// The history entry the code disagreed with; 0 when none (the code issued
+	// more than the history holds).
+	EventId int64 `protobuf:"varint,3,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	// The step at that point in history. Empty: none.
+	StepId string `protobuf:"bytes,4,opt,name=step_id,json=stepId,proto3" json:"step_id,omitempty"`
+	// What went wrong, as a person reads it.
+	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// The value history recorded. Empty: none.
+	Expected string `protobuf:"bytes,6,opt,name=expected,proto3" json:"expected,omitempty"`
+	// The value the code issued. Empty: none.
+	Actual        string `protobuf:"bytes,7,opt,name=actual,proto3" json:"actual,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplayViolation) Reset() {
+	*x = ReplayViolation{}
+	mi := &file_host_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplayViolation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplayViolation) ProtoMessage() {}
+
+func (x *ReplayViolation) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplayViolation.ProtoReflect.Descriptor instead.
+func (*ReplayViolation) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ReplayViolation) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ReplayViolation) GetSeverity() string {
+	if x != nil {
+		return x.Severity
+	}
+	return ""
+}
+
+func (x *ReplayViolation) GetEventId() int64 {
+	if x != nil {
+		return x.EventId
+	}
+	return 0
+}
+
+func (x *ReplayViolation) GetStepId() string {
+	if x != nil {
+		return x.StepId
+	}
+	return ""
+}
+
+func (x *ReplayViolation) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *ReplayViolation) GetExpected() string {
+	if x != nil {
+		return x.Expected
+	}
+	return ""
+}
+
+func (x *ReplayViolation) GetActual() string {
+	if x != nil {
+		return x.Actual
+	}
+	return ""
+}
+
 var File_host_proto protoreflect.FileDescriptor
 
 const file_host_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"host.proto\x12\x0eorcher.host.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\fkernel.proto\"\xb9\x04\n" +
+	"host.proto\x12\x0eorcher.host.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\fkernel.proto\"\xb9\x04\n" +
 	"\x0eTaskAssignment\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\fR\x05token\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x1b\n" +
@@ -2485,12 +2812,14 @@ const file_host_proto_rawDesc = "" +
 	"\n" +
 	"client_key\x18\x03 \x01(\fR\tclientKey\x12\x1f\n" +
 	"\vdomain_name\x18\x04 \x01(\tR\n" +
-	"domainName\"\xae\x02\n" +
+	"domainName\"\x87\x03\n" +
 	"\vPayloadSeal\x12%\n" +
 	"\x0eencryption_key\x18\x01 \x01(\fR\rencryptionKey\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12X\n" +
 	"\x0fdecryption_keys\x18\x03 \x03(\v2/.orcher.host.v1.PayloadSeal.DecryptionKeysEntryR\x0edecryptionKeys\x12D\n" +
-	"\vcompression\x18\x04 \x01(\x0e2\".orcher.host.v1.PayloadCompressionR\vcompression\x1aA\n" +
+	"\vcompression\x18\x04 \x01(\x0e2\".orcher.host.v1.PayloadCompressionR\vcompression\x12(\n" +
+	"\x10max_opened_bytes\x18\x05 \x01(\x04R\x0emaxOpenedBytes\x12-\n" +
+	"\x12reject_unencrypted\x18\x06 \x01(\bR\x11rejectUnencrypted\x1aA\n" +
 	"\x13DecryptionKeysEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"\xf0\t\n" +
@@ -2545,7 +2874,29 @@ const file_host_proto_rawDesc = "" +
 	"\x0emax_loop_delay\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\fmaxLoopDelay\x12&\n" +
 	"\x0fmax_queue_depth\x18\x02 \x01(\rR\rmaxQueueDepth\x12(\n" +
 	"\x10max_memory_bytes\x18\x03 \x01(\x04R\x0emaxMemoryBytes\x12\x17\n" +
-	"\amax_cpu\x18\x04 \x01(\x01R\x06maxCpu*X\n" +
+	"\amax_cpu\x18\x04 \x01(\x01R\x06maxCpu\"\xbe\x02\n" +
+	"\tLogRecord\x12.\n" +
+	"\x05level\x18\x01 \x01(\x0e2\x18.orcher.host.v1.LogLevelR\x05level\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12=\n" +
+	"\x06fields\x18\x04 \x03(\v2%.orcher.host.v1.LogRecord.FieldsEntryR\x06fields\x12.\n" +
+	"\x04time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12%\n" +
+	"\x0edropped_before\x18\x06 \x01(\x04R\rdroppedBefore\x1a9\n" +
+	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"N\n" +
+	"\vReplayCheck\x12?\n" +
+	"\n" +
+	"violations\x18\x01 \x03(\v2\x1f.orcher.host.v1.ReplayViolationR\n" +
+	"violations\"\xcb\x01\n" +
+	"\x0fReplayViolation\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1a\n" +
+	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x19\n" +
+	"\bevent_id\x18\x03 \x01(\x03R\aeventId\x12\x17\n" +
+	"\astep_id\x18\x04 \x01(\tR\x06stepId\x12 \n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1a\n" +
+	"\bexpected\x18\x06 \x01(\tR\bexpected\x12\x16\n" +
+	"\x06actual\x18\a \x01(\tR\x06actual*X\n" +
 	"\tActorMode\x12\x1a\n" +
 	"\x16ACTOR_MODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ACTOR_MODE_EXCLUSIVE\x10\x01\x12\x15\n" +
@@ -2555,7 +2906,14 @@ const file_host_proto_rawDesc = "" +
 	"\x18PAYLOAD_COMPRESSION_GZIP\x10\x01*5\n" +
 	"\tTransport\x12\x12\n" +
 	"\x0eTRANSPORT_POLL\x10\x00\x12\x14\n" +
-	"\x10TRANSPORT_STREAM\x10\x01b\x06proto3"
+	"\x10TRANSPORT_STREAM\x10\x01*\x8c\x01\n" +
+	"\bLogLevel\x12\x19\n" +
+	"\x15LOG_LEVEL_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fLOG_LEVEL_TRACE\x10\x01\x12\x13\n" +
+	"\x0fLOG_LEVEL_DEBUG\x10\x02\x12\x12\n" +
+	"\x0eLOG_LEVEL_INFO\x10\x03\x12\x12\n" +
+	"\x0eLOG_LEVEL_WARN\x10\x04\x12\x13\n" +
+	"\x0fLOG_LEVEL_ERROR\x10\x05b\x06proto3"
 
 var (
 	file_host_proto_rawDescOnce sync.Once
@@ -2569,94 +2927,104 @@ func file_host_proto_rawDescGZIP() []byte {
 	return file_host_proto_rawDescData
 }
 
-var file_host_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_host_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_host_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_host_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_host_proto_goTypes = []any{
-	(ActorMode)(0),              // 0: orcher.host.v1.ActorMode
-	(PayloadCompression)(0),     // 1: orcher.host.v1.PayloadCompression
-	(Transport)(0),              // 2: orcher.host.v1.Transport
-	(*TaskAssignment)(nil),      // 3: orcher.host.v1.TaskAssignment
-	(*TaskHeartbeat)(nil),       // 4: orcher.host.v1.TaskHeartbeat
-	(*HeartbeatAnswer)(nil),     // 5: orcher.host.v1.HeartbeatAnswer
-	(*TaskOutcome)(nil),         // 6: orcher.host.v1.TaskOutcome
-	(*TaskUsage)(nil),           // 7: orcher.host.v1.TaskUsage
-	(*StreamAppend)(nil),        // 8: orcher.host.v1.StreamAppend
-	(*ActorOperationRef)(nil),   // 9: orcher.host.v1.ActorOperationRef
-	(*StreamChunk)(nil),         // 10: orcher.host.v1.StreamChunk
-	(*StreamAppended)(nil),      // 11: orcher.host.v1.StreamAppended
-	(*ActorOperation)(nil),      // 12: orcher.host.v1.ActorOperation
-	(*ActorResult)(nil),         // 13: orcher.host.v1.ActorResult
-	(*StateScope)(nil),          // 14: orcher.host.v1.StateScope
-	(*GetState)(nil),            // 15: orcher.host.v1.GetState
-	(*StateEntry)(nil),          // 16: orcher.host.v1.StateEntry
-	(*SetState)(nil),            // 17: orcher.host.v1.SetState
-	(*StateWritten)(nil),        // 18: orcher.host.v1.StateWritten
-	(*DeleteState)(nil),         // 19: orcher.host.v1.DeleteState
-	(*StateDeleted)(nil),        // 20: orcher.host.v1.StateDeleted
-	(*ListStateKeys)(nil),       // 21: orcher.host.v1.ListStateKeys
-	(*StateKeys)(nil),           // 22: orcher.host.v1.StateKeys
-	(*ConnectOptions)(nil),      // 23: orcher.host.v1.ConnectOptions
-	(*Tls)(nil),                 // 24: orcher.host.v1.Tls
-	(*PayloadSeal)(nil),         // 25: orcher.host.v1.PayloadSeal
-	(*HostOptions)(nil),         // 26: orcher.host.v1.HostOptions
-	(*ActorHandler)(nil),        // 27: orcher.host.v1.ActorHandler
-	(*WorkBudget)(nil),          // 28: orcher.host.v1.WorkBudget
-	(*PressureLimits)(nil),      // 29: orcher.host.v1.PressureLimits
-	nil,                         // 30: orcher.host.v1.TaskAssignment.HeadersEntry
-	nil,                         // 31: orcher.host.v1.ActorOperation.MetadataEntry
-	nil,                         // 32: orcher.host.v1.PayloadSeal.DecryptionKeysEntry
-	(*kernel.RunRef)(nil),       // 33: orcher.kernel.v1.RunRef
-	(*kernel.Payload)(nil),      // 34: orcher.kernel.v1.Payload
-	(*durationpb.Duration)(nil), // 35: google.protobuf.Duration
-	(*kernel.RateLimit)(nil),    // 36: orcher.kernel.v1.RateLimit
-	(*kernel.Failure)(nil),      // 37: orcher.kernel.v1.Failure
-	(kernel.StepIdScheme)(0),    // 38: orcher.kernel.v1.StepIdScheme
+	(ActorMode)(0),                // 0: orcher.host.v1.ActorMode
+	(PayloadCompression)(0),       // 1: orcher.host.v1.PayloadCompression
+	(Transport)(0),                // 2: orcher.host.v1.Transport
+	(LogLevel)(0),                 // 3: orcher.host.v1.LogLevel
+	(*TaskAssignment)(nil),        // 4: orcher.host.v1.TaskAssignment
+	(*TaskHeartbeat)(nil),         // 5: orcher.host.v1.TaskHeartbeat
+	(*HeartbeatAnswer)(nil),       // 6: orcher.host.v1.HeartbeatAnswer
+	(*TaskOutcome)(nil),           // 7: orcher.host.v1.TaskOutcome
+	(*TaskUsage)(nil),             // 8: orcher.host.v1.TaskUsage
+	(*StreamAppend)(nil),          // 9: orcher.host.v1.StreamAppend
+	(*ActorOperationRef)(nil),     // 10: orcher.host.v1.ActorOperationRef
+	(*StreamChunk)(nil),           // 11: orcher.host.v1.StreamChunk
+	(*StreamAppended)(nil),        // 12: orcher.host.v1.StreamAppended
+	(*ActorOperation)(nil),        // 13: orcher.host.v1.ActorOperation
+	(*ActorResult)(nil),           // 14: orcher.host.v1.ActorResult
+	(*StateScope)(nil),            // 15: orcher.host.v1.StateScope
+	(*GetState)(nil),              // 16: orcher.host.v1.GetState
+	(*StateEntry)(nil),            // 17: orcher.host.v1.StateEntry
+	(*SetState)(nil),              // 18: orcher.host.v1.SetState
+	(*StateWritten)(nil),          // 19: orcher.host.v1.StateWritten
+	(*DeleteState)(nil),           // 20: orcher.host.v1.DeleteState
+	(*StateDeleted)(nil),          // 21: orcher.host.v1.StateDeleted
+	(*ListStateKeys)(nil),         // 22: orcher.host.v1.ListStateKeys
+	(*StateKeys)(nil),             // 23: orcher.host.v1.StateKeys
+	(*ConnectOptions)(nil),        // 24: orcher.host.v1.ConnectOptions
+	(*Tls)(nil),                   // 25: orcher.host.v1.Tls
+	(*PayloadSeal)(nil),           // 26: orcher.host.v1.PayloadSeal
+	(*HostOptions)(nil),           // 27: orcher.host.v1.HostOptions
+	(*ActorHandler)(nil),          // 28: orcher.host.v1.ActorHandler
+	(*WorkBudget)(nil),            // 29: orcher.host.v1.WorkBudget
+	(*PressureLimits)(nil),        // 30: orcher.host.v1.PressureLimits
+	(*LogRecord)(nil),             // 31: orcher.host.v1.LogRecord
+	(*ReplayCheck)(nil),           // 32: orcher.host.v1.ReplayCheck
+	(*ReplayViolation)(nil),       // 33: orcher.host.v1.ReplayViolation
+	nil,                           // 34: orcher.host.v1.TaskAssignment.HeadersEntry
+	nil,                           // 35: orcher.host.v1.ActorOperation.MetadataEntry
+	nil,                           // 36: orcher.host.v1.PayloadSeal.DecryptionKeysEntry
+	nil,                           // 37: orcher.host.v1.LogRecord.FieldsEntry
+	(*kernel.RunRef)(nil),         // 38: orcher.kernel.v1.RunRef
+	(*kernel.Payload)(nil),        // 39: orcher.kernel.v1.Payload
+	(*durationpb.Duration)(nil),   // 40: google.protobuf.Duration
+	(*kernel.RateLimit)(nil),      // 41: orcher.kernel.v1.RateLimit
+	(*kernel.Failure)(nil),        // 42: orcher.kernel.v1.Failure
+	(kernel.StepIdScheme)(0),      // 43: orcher.kernel.v1.StepIdScheme
+	(*timestamppb.Timestamp)(nil), // 44: google.protobuf.Timestamp
 }
 var file_host_proto_depIdxs = []int32{
-	33, // 0: orcher.host.v1.TaskAssignment.run:type_name -> orcher.kernel.v1.RunRef
-	34, // 1: orcher.host.v1.TaskAssignment.input:type_name -> orcher.kernel.v1.Payload
-	35, // 2: orcher.host.v1.TaskAssignment.attempt_timeout:type_name -> google.protobuf.Duration
-	35, // 3: orcher.host.v1.TaskAssignment.heartbeat_timeout:type_name -> google.protobuf.Duration
-	30, // 4: orcher.host.v1.TaskAssignment.headers:type_name -> orcher.host.v1.TaskAssignment.HeadersEntry
-	36, // 5: orcher.host.v1.TaskAssignment.rate_limit:type_name -> orcher.kernel.v1.RateLimit
-	34, // 6: orcher.host.v1.TaskHeartbeat.details:type_name -> orcher.kernel.v1.Payload
-	34, // 7: orcher.host.v1.TaskOutcome.value:type_name -> orcher.kernel.v1.Payload
-	37, // 8: orcher.host.v1.TaskOutcome.failure:type_name -> orcher.kernel.v1.Failure
-	35, // 9: orcher.host.v1.TaskOutcome.rate_limited_for:type_name -> google.protobuf.Duration
-	7,  // 10: orcher.host.v1.TaskOutcome.usage:type_name -> orcher.host.v1.TaskUsage
-	9,  // 11: orcher.host.v1.StreamAppend.actor_operation:type_name -> orcher.host.v1.ActorOperationRef
-	10, // 12: orcher.host.v1.StreamAppend.chunks:type_name -> orcher.host.v1.StreamChunk
-	34, // 13: orcher.host.v1.StreamChunk.data:type_name -> orcher.kernel.v1.Payload
-	34, // 14: orcher.host.v1.ActorOperation.payload:type_name -> orcher.kernel.v1.Payload
+	38, // 0: orcher.host.v1.TaskAssignment.run:type_name -> orcher.kernel.v1.RunRef
+	39, // 1: orcher.host.v1.TaskAssignment.input:type_name -> orcher.kernel.v1.Payload
+	40, // 2: orcher.host.v1.TaskAssignment.attempt_timeout:type_name -> google.protobuf.Duration
+	40, // 3: orcher.host.v1.TaskAssignment.heartbeat_timeout:type_name -> google.protobuf.Duration
+	34, // 4: orcher.host.v1.TaskAssignment.headers:type_name -> orcher.host.v1.TaskAssignment.HeadersEntry
+	41, // 5: orcher.host.v1.TaskAssignment.rate_limit:type_name -> orcher.kernel.v1.RateLimit
+	39, // 6: orcher.host.v1.TaskHeartbeat.details:type_name -> orcher.kernel.v1.Payload
+	39, // 7: orcher.host.v1.TaskOutcome.value:type_name -> orcher.kernel.v1.Payload
+	42, // 8: orcher.host.v1.TaskOutcome.failure:type_name -> orcher.kernel.v1.Failure
+	40, // 9: orcher.host.v1.TaskOutcome.rate_limited_for:type_name -> google.protobuf.Duration
+	8,  // 10: orcher.host.v1.TaskOutcome.usage:type_name -> orcher.host.v1.TaskUsage
+	10, // 11: orcher.host.v1.StreamAppend.actor_operation:type_name -> orcher.host.v1.ActorOperationRef
+	11, // 12: orcher.host.v1.StreamAppend.chunks:type_name -> orcher.host.v1.StreamChunk
+	39, // 13: orcher.host.v1.StreamChunk.data:type_name -> orcher.kernel.v1.Payload
+	39, // 14: orcher.host.v1.ActorOperation.payload:type_name -> orcher.kernel.v1.Payload
 	0,  // 15: orcher.host.v1.ActorOperation.mode:type_name -> orcher.host.v1.ActorMode
-	31, // 16: orcher.host.v1.ActorOperation.metadata:type_name -> orcher.host.v1.ActorOperation.MetadataEntry
-	34, // 17: orcher.host.v1.ActorResult.value:type_name -> orcher.kernel.v1.Payload
-	37, // 18: orcher.host.v1.ActorResult.failure:type_name -> orcher.kernel.v1.Failure
-	14, // 19: orcher.host.v1.GetState.scope:type_name -> orcher.host.v1.StateScope
-	14, // 20: orcher.host.v1.SetState.scope:type_name -> orcher.host.v1.StateScope
-	14, // 21: orcher.host.v1.DeleteState.scope:type_name -> orcher.host.v1.StateScope
-	14, // 22: orcher.host.v1.ListStateKeys.scope:type_name -> orcher.host.v1.StateScope
-	24, // 23: orcher.host.v1.ConnectOptions.tls:type_name -> orcher.host.v1.Tls
-	35, // 24: orcher.host.v1.ConnectOptions.connect_timeout:type_name -> google.protobuf.Duration
-	25, // 25: orcher.host.v1.ConnectOptions.payload_seal:type_name -> orcher.host.v1.PayloadSeal
-	32, // 26: orcher.host.v1.PayloadSeal.decryption_keys:type_name -> orcher.host.v1.PayloadSeal.DecryptionKeysEntry
+	35, // 16: orcher.host.v1.ActorOperation.metadata:type_name -> orcher.host.v1.ActorOperation.MetadataEntry
+	39, // 17: orcher.host.v1.ActorResult.value:type_name -> orcher.kernel.v1.Payload
+	42, // 18: orcher.host.v1.ActorResult.failure:type_name -> orcher.kernel.v1.Failure
+	15, // 19: orcher.host.v1.GetState.scope:type_name -> orcher.host.v1.StateScope
+	15, // 20: orcher.host.v1.SetState.scope:type_name -> orcher.host.v1.StateScope
+	15, // 21: orcher.host.v1.DeleteState.scope:type_name -> orcher.host.v1.StateScope
+	15, // 22: orcher.host.v1.ListStateKeys.scope:type_name -> orcher.host.v1.StateScope
+	25, // 23: orcher.host.v1.ConnectOptions.tls:type_name -> orcher.host.v1.Tls
+	40, // 24: orcher.host.v1.ConnectOptions.connect_timeout:type_name -> google.protobuf.Duration
+	26, // 25: orcher.host.v1.ConnectOptions.payload_seal:type_name -> orcher.host.v1.PayloadSeal
+	36, // 26: orcher.host.v1.PayloadSeal.decryption_keys:type_name -> orcher.host.v1.PayloadSeal.DecryptionKeysEntry
 	1,  // 27: orcher.host.v1.PayloadSeal.compression:type_name -> orcher.host.v1.PayloadCompression
-	23, // 28: orcher.host.v1.HostOptions.connection:type_name -> orcher.host.v1.ConnectOptions
-	27, // 29: orcher.host.v1.HostOptions.actor_handlers:type_name -> orcher.host.v1.ActorHandler
-	35, // 30: orcher.host.v1.HostOptions.heartbeat_interval:type_name -> google.protobuf.Duration
-	35, // 31: orcher.host.v1.HostOptions.shutdown_grace:type_name -> google.protobuf.Duration
-	38, // 32: orcher.host.v1.HostOptions.step_ids:type_name -> orcher.kernel.v1.StepIdScheme
-	28, // 33: orcher.host.v1.HostOptions.work_budget:type_name -> orcher.host.v1.WorkBudget
-	29, // 34: orcher.host.v1.HostOptions.pressure_limits:type_name -> orcher.host.v1.PressureLimits
+	24, // 28: orcher.host.v1.HostOptions.connection:type_name -> orcher.host.v1.ConnectOptions
+	28, // 29: orcher.host.v1.HostOptions.actor_handlers:type_name -> orcher.host.v1.ActorHandler
+	40, // 30: orcher.host.v1.HostOptions.heartbeat_interval:type_name -> google.protobuf.Duration
+	40, // 31: orcher.host.v1.HostOptions.shutdown_grace:type_name -> google.protobuf.Duration
+	43, // 32: orcher.host.v1.HostOptions.step_ids:type_name -> orcher.kernel.v1.StepIdScheme
+	29, // 33: orcher.host.v1.HostOptions.work_budget:type_name -> orcher.host.v1.WorkBudget
+	30, // 34: orcher.host.v1.HostOptions.pressure_limits:type_name -> orcher.host.v1.PressureLimits
 	2,  // 35: orcher.host.v1.HostOptions.transport:type_name -> orcher.host.v1.Transport
 	0,  // 36: orcher.host.v1.ActorHandler.mode:type_name -> orcher.host.v1.ActorMode
-	35, // 37: orcher.host.v1.PressureLimits.max_loop_delay:type_name -> google.protobuf.Duration
-	34, // 38: orcher.host.v1.TaskAssignment.HeadersEntry.value:type_name -> orcher.kernel.v1.Payload
-	39, // [39:39] is the sub-list for method output_type
-	39, // [39:39] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	40, // 37: orcher.host.v1.PressureLimits.max_loop_delay:type_name -> google.protobuf.Duration
+	3,  // 38: orcher.host.v1.LogRecord.level:type_name -> orcher.host.v1.LogLevel
+	37, // 39: orcher.host.v1.LogRecord.fields:type_name -> orcher.host.v1.LogRecord.FieldsEntry
+	44, // 40: orcher.host.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
+	33, // 41: orcher.host.v1.ReplayCheck.violations:type_name -> orcher.host.v1.ReplayViolation
+	39, // 42: orcher.host.v1.TaskAssignment.HeadersEntry.value:type_name -> orcher.kernel.v1.Payload
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_host_proto_init() }
@@ -2682,8 +3050,8 @@ func file_host_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_host_proto_rawDesc), len(file_host_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   30,
+			NumEnums:      4,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -13,6 +13,7 @@ import (
 	orcher "github.com/orcher-io/sdk-go"
 	"github.com/orcher-io/sdk-go/internal/bridge"
 	"github.com/orcher-io/sdk-go/internal/core"
+	"github.com/orcher-io/sdk-go/internal/proto/host"
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
 )
 
@@ -182,11 +183,21 @@ func (p *replayer) activation(recorded []byte, run *ReplayedRun) {
 		run.fail(ReplayUnreadable, err.Error())
 		return
 	}
-	differences, err := p.library.CheckRecorded(recorded, result)
+	data, err = p.library.CheckRecorded(recorded, result)
 	if err != nil {
 		run.fail(ReplayUnreadable, bridge.CoreFailure(err).Error())
-	} else if len(differences) > 0 {
-		run.fail(ReplayDiverged, differences...)
+		return
+	}
+	var check host.ReplayCheck
+	if err := proto.Unmarshal(data, &check); err != nil {
+		run.fail(ReplayUnreadable, err.Error())
+		return
+	}
+	if len(check.GetViolations()) > 0 {
+		run.fail(ReplayDiverged)
+		for _, violation := range check.GetViolations() {
+			run.Problems = append(run.Problems, violation.GetDescription())
+		}
 	}
 }
 

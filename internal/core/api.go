@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 // API is the core library's own functions: worker hosts and clients. Every
@@ -37,6 +36,8 @@ type API struct {
 	replayWhole   func(recorded *byte, length uintptr, out *buffer) int64
 	replayResolve func(recorded *byte, length uintptr, namespace *byte, namespaceLength uintptr, out *buffer) int64
 	replayCheck   func(recorded *byte, length uintptr, result *byte, resultLength uintptr, out *buffer) int64
+	logNext       func(runtime uintptr, id uint64) int32
+	logLevel      func(level int32) int32
 }
 
 // buffer is the library's OrcherBytes, field for field.
@@ -78,6 +79,8 @@ func Open(image []byte) (*API, error) {
 		{"orcher_replay_carries_whole_journal", &a.replayWhole},
 		{"orcher_replay_resolve", &a.replayResolve},
 		{"orcher_replay_check", &a.replayCheck},
+		{"orcher_log_next", &a.logNext},
+		{"orcher_log_level", &a.logLevel},
 	} {
 		if err := lib.Bind(f.name, f.fn); err != nil {
 			return nil, err
@@ -258,11 +261,8 @@ func (a *API) CarriesWholeJournal(recorded []byte) (bool, error) {
 	var out buffer
 	ptr, n := Bytes(recorded)
 	status := a.replayWhole(ptr, n, &out)
-	if status < 0 {
-		_, err := a.answered(status, out)
-		return false, err
-	}
-	return status == 1, nil
+	answer, err := a.answered(status, out)
+	return len(answer) == 1 && answer[0] == 1, err
 }
 
 // ResolveRecorded is what a worker of the namespace is given for a recorded
@@ -276,16 +276,22 @@ func (a *API) ResolveRecorded(recorded []byte, namespace string) ([]byte, error)
 }
 
 // CheckRecorded compares a worker's answer to a recorded activation, an encoded
-// RunActivationResult, with the history that the activation carried, and
-// describes each difference.
-func (a *API) CheckRecorded(recorded, result []byte) ([]string, error) {
+// RunActivationResult, with the history that the activation carried. It returns
+// an encoded ReplayCheck.
+func (a *API) CheckRecorded(recorded, result []byte) ([]byte, error) {
 	var out buffer
 	ptr, n := Bytes(recorded)
 	answer, answerLength := Bytes(result)
 	status := a.replayCheck(ptr, n, answer, answerLength, &out)
-	data, err := a.answered(status, out)
-	if err != nil || len(data) == 0 {
-		return nil, err
-	}
-	return strings.Split(string(data), "\x00"), nil
+	return a.answered(status, out)
 }
+
+// NextLog waits for a line of the library's own log: an encoded LogRecord. One
+// call at a time is to wait for it.
+func (a *API) NextLog() ([]byte, error) {
+	answer, err := a.lib.Call(context.Background(), func(id uint64) int32 { return a.logNext(a.lib.runtime, id) })
+	return answer.Data, err
+}
+
+// LogLevel sets the least severe level that the library logs, a LogLevel.
+func (a *API) LogLevel(level int32) { a.logLevel(level) }
