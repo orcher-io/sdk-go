@@ -510,6 +510,9 @@ func (r *Run) commands(ahead bool) []*kernel.Command {
 		}
 		commands = append(commands, command)
 		if c.also != nil {
+			// sdk-core names the step by the call's number, and the engine takes a
+			// second one of the same name for a repeat: it needs its own.
+			c.also.Seq = c.sequence
 			commands = append(commands, c.also)
 		}
 	}
