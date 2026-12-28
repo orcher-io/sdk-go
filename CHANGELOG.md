@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/orcher-io/sdk-go/compare/v0.2.0...v0.2.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** move to sdk-core 0.29.2 and run the shared contract scenarios ([#34](https://github.com/orcher-io/sdk-go/issues/34)) ([5189d54](https://github.com/orcher-io/sdk-go/commit/5189d54e5865cde1108bce037c1c53c884c62b15))
+* **workflows:** deliver every event sent to a child workflow ([#35](https://github.com/orcher-io/sdk-go/issues/35)) ([d1062a9](https://github.com/orcher-io/sdk-go/commit/d1062a9593a769ed848f53a9da8cc5c3f971616f))
+
 ## [0.2.0](https://github.com/orcher-io/sdk-go/compare/v0.1.2...v0.2.0) (2026-12-28)
 
 
