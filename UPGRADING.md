@@ -25,7 +25,7 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
-## Unreleased
+## 0.2.0
 
 `SessionOptions.MaxConcurrentTasks` and `SessionOptions.HeartbeatInterval` are
 removed. Nothing ever read them: a worker's sessions share one session queue,

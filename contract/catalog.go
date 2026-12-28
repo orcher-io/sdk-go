@@ -59,8 +59,6 @@ func (o *observed) added(what, key string) []string {
 	return slices.Clone(o.lists[what+" "+key])
 }
 
-const parked = "parked"
-
 var echo = orcher.Workflow("echo", func(_ *orcher.WorkflowContext, input object) (object, error) { return input, nil })
 
 // Task failures.
@@ -343,20 +341,24 @@ var cancelSaga = orcher.Workflow("cancel_saga", func(ctx *orcher.WorkflowContext
 	return object{"compensated": compensated}, err
 })
 
-var cancelQueued = orcher.Task("cancel_queued", func(_ orcher.TaskContext, input keyed) (string, error) {
-	seen.count("queued task", input.Key)
+var cancelQueued = orcher.Task("cancel_queued", func(orcher.TaskContext, keyed) (string, error) {
 	return "ran", nil
 }).Retry(3)
 
-var cancelQueuedCleanup = orcher.Task("cancel_queued_cleanup", func(_ orcher.TaskContext, input keyed) (string, error) {
-	seen.count("cleanup", input.Key)
-	return "cleaned", nil
+// queuedWait is how the wait for the queued task ended.
+type queuedWait struct {
+	Key  string `json:"key"`
+	Wait string `json:"queued_task_wait"`
+}
+
+// Its heartbeat is how orcher-verify learns of the wait: a cancelled run has no
+// result, and the engine shows none of a task's.
+var cancelQueuedCleanup = orcher.Task("cancel_queued_cleanup", func(ctx orcher.TaskContext, input queuedWait) (string, error) {
+	return "cleaned", ctx.HeartbeatWithDetails(object{"queued_task_wait": input.Wait})
 }).Retry(1)
 
 var cancelQueuedTask = orcher.Workflow("cancel_queued_task", func(ctx *orcher.WorkflowContext, input keyed) (object, error) {
-	call := ctx.ExecuteTask(cancelQueued, input)
-	seen.count(parked, input.Key)
-	_, err := call.Get()
+	_, err := ctx.ExecuteTask(cancelQueued, input).Get()
 	wait := "completed"
 	switch {
 	case errors.Is(err, orcher.ErrWorkflowCanceled):
@@ -364,14 +366,13 @@ var cancelQueuedTask = orcher.Workflow("cancel_queued_task", func(ctx *orcher.Wo
 	case err != nil:
 		wait = "task_failed: " + err.Error()
 	}
-	seen.add("wait", input.Key, wait)
-	if _, err := ctx.ExecuteTask(cancelQueuedCleanup, input).Get(); err != nil {
+	if _, err := ctx.ExecuteTask(cancelQueuedCleanup, queuedWait{input.Key, wait}).Get(); err != nil {
 		return nil, err
 	}
 	if wait == "cancellation" {
 		return nil, err
 	}
-	// Completing has the harness report it.
+	// orcher-verify fails a run that completes.
 	return object{"queued_task_wait": wait}, nil
 })
 

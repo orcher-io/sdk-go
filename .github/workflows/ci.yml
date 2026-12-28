@@ -139,11 +139,26 @@ jobs:
               go test -v -tags orcher_musl -ldflags "$flags" ./... &&
               go test -v -tags orcher_musl -ldflags "$flags" -run TestUnderLoad ./internal/core -args -soak 60s'
 
+  # The scenarios every Orcher SDK shares, against the newest engine release. The
+  # action's commit is also the version of the scenarios. See contract/README.md.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/contract-worker" ./contract
+      - uses: orcher-io/sdk-core/.github/actions/contract@350859b5c9af0c56a875e4237a554d1107ce87d0
+        with:
+          sdk: go
+          worker-command: ${{ runner.temp }}/contract-worker
+
   # The one check main's rules require: every job above passed. A Go release is
   # published by its tag, so this is what holds a release back until it has
   # passed on a Mac.
   check:
-    needs: [code, scope, platform, alpine]
+    needs: [code, scope, platform, alpine, contract]
     if: always()
     runs-on: ubuntu-latest
     steps:
