@@ -516,26 +516,5 @@ run that could not go on with the new code.
 
 ### <img height="16" src="https://octicons-col.vercel.app/tools/38BDF0"> Development
 
-The tests load a small library built from `internal/core/testlib`, which needs
-a Rust toolchain:
-
-```sh
-cargo build --release --manifest-path internal/core/testlib/Cargo.toml
-go test -race ./...
-```
-
-More tests need parts of the platform, and are skipped without them:
-
-| Test | Needs |
-| --- | --- |
-| `TestRecordedRuns` replays the runs sdk-core recorded | `ORCHER_VERIFY`: sdk-core's `orcher-verify` program |
-| Those named `…OnAnEngine` run a worker and a client | `ORCHER_TEST_SERVER`: an engine's URL |
-
-[`contract`](contract) runs the scenarios that every Orcher SDK shares against
-an engine.
-
-`scripts/protos.sh` generates `internal/proto` from a checkout of the protos
-repository.
-
-`TestTheReadmeIsThisCode` holds the code above to `examples/guide`, so change
-both together.
+See [Contributing](CONTRIBUTING.md) for how to build the test library, run
+the checks and keep the examples in this guide up to date.
