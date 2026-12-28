@@ -385,6 +385,27 @@ func addTea(ctx context.Context, client *orcher.Client) (int, error) {
 </details>
 
 <details>
+<summary><b>Namespaces</b>: keep teams or stages apart</summary>
+
+<br />
+
+```go
+func createNamespace(ctx context.Context, client *orcher.Client) error {
+	_, err := client.CreateNamespace(ctx, "orders", orcher.CreateNamespaceOptions{
+		Description:   "Order workflows",
+		RetentionDays: 30, // the default is the engine's own period
+	})
+	return err
+}
+```
+
+A client and a worker use the namespace in `ClientConfig.Namespace` and
+`WorkerBuilder.Namespace`. `UpdateNamespace`, `ListNamespaces`,
+`DeprecateNamespace` and `DeleteNamespace` do the rest.
+
+</details>
+
+<details>
 <summary><b>Encryption</b>: keep payloads from the engine</summary>
 
 <br />

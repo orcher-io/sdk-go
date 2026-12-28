@@ -201,6 +201,14 @@ func addTea(ctx context.Context, client *orcher.Client) (int, error) {
 	return client.Actor(Cart, "user-42").Invoke(ctx, AddItem, "tea")
 }
 
+func createNamespace(ctx context.Context, client *orcher.Client) error {
+	_, err := client.CreateNamespace(ctx, "orders", orcher.CreateNamespaceOptions{
+		Description:   "Order workflows",
+		RetentionDays: 30, // the default is the engine's own period
+	})
+	return err
+}
+
 func encrypted(ctx context.Context, key []byte) (*orcher.Client, *orcher.Worker, error) {
 	encryption := &orcher.Encryption{Key: key, KeyID: "2026-12"}
 	client, err := orcher.NewClient(ctx, orcher.ClientConfig{Encryption: encryption})
