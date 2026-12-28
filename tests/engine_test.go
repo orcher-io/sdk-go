@@ -180,6 +180,31 @@ var (
 		}
 		return child.Result()
 	})
+	// engineSendsEach sends each of its children an event, in one activation.
+	engineSendsEach = orcher.Workflow("engine-sends-each", func(ctx *orcher.WorkflowContext, _ empty) ([]int, error) {
+		var children []*orcher.ChildWorkflowHandle[[]int]
+		for range 4 {
+			child, err := ctx.StartChildWorkflow(engineTotals, 1).Get()
+			if err != nil {
+				return nil, err
+			}
+			children = append(children, child)
+		}
+		for n, child := range children {
+			if err := child.SendEvent("add", n); err != nil {
+				return nil, err
+			}
+		}
+		var got []int
+		for _, child := range children {
+			one, err := child.Result()
+			if err != nil {
+				return nil, err
+			}
+			got = append(got, one...)
+		}
+		return got, nil
+	})
 	engineParent = orcher.Workflow("engine-parent", func(ctx *orcher.WorkflowContext, _ empty) (string, error) {
 		child, err := ctx.StartChildWorkflow(engineChild, 6).WorkflowID(ctx.WorkflowID() + "/mine").Get()
 		if err != nil {
@@ -266,7 +291,7 @@ func onAnEngine(t *testing.T, server string, live int) {
 	queue := "go-" + unique()
 	worker, err := orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).MaxLiveRuns(live).
 		Workflows(engineConfirm, engineEach, engineSteady, engineFailures, engineFails, engineCancelled, engineLong,
-			engineChild, engineParent, engineTotals, engineSendsMany, engineCart, engineRestarts).
+			engineChild, engineParent, engineTotals, engineSendsMany, engineSendsEach, engineCart, engineRestarts).
 		Tasks(engineSend, engineDouble, engineCount, engineFlaky, engineDecline, enginePanic, engineWaits).
 		Build(t.Context())
 	if err != nil {
@@ -351,6 +376,12 @@ func onAnEngine(t *testing.T, server string, live int) {
 			slices.Sort(got)
 			if !slices.Equal(got, []int{0, 1, 2, 3, 4, 5}) {
 				t.Errorf("it received %v", got)
+			}
+		})
+		t.Run("an event to each of several children", func(t *testing.T) {
+			t.Parallel()
+			if got := result(t, limited, client, engineSendsEach, empty{}, options); !slices.Equal(got, []int{0, 1, 2, 3}) {
+				t.Errorf("they received %v", got)
 			}
 		})
 		t.Run("a restart", func(t *testing.T) {
