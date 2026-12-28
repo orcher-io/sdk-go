@@ -33,8 +33,11 @@ type API struct {
 	clientFree    func(client uintptr)
 	clientCall    func(client uintptr, id uint64, call *byte, length uintptr) int32
 
-	logNext  func(runtime uintptr, id uint64) int32
-	logLevel func(level int32) int32
+	replayWhole   func(recorded *byte, length uintptr, out *buffer) int64
+	replayResolve func(recorded *byte, length uintptr, namespace *byte, namespaceLength uintptr, out *buffer) int64
+	replayCheck   func(recorded *byte, length uintptr, result *byte, resultLength uintptr, out *buffer) int64
+	logNext       func(runtime uintptr, id uint64) int32
+	logLevel      func(level int32) int32
 }
 
 // buffer is the library's OrcherBytes, field for field.
@@ -73,6 +76,9 @@ func Open(image []byte) (*API, error) {
 		{"orcher_client_connect", &a.clientConnect},
 		{"orcher_client_free", &a.clientFree},
 		{"orcher_client_call", &a.clientCall},
+		{"orcher_replay_carries_whole_journal", &a.replayWhole},
+		{"orcher_replay_resolve", &a.replayResolve},
+		{"orcher_replay_check", &a.replayCheck},
 		{"orcher_log_next", &a.logNext},
 		{"orcher_log_level", &a.logLevel},
 	} {
@@ -247,6 +253,38 @@ func (c *Client) Call(ctx context.Context, call []byte) ([]byte, error) {
 
 // Free frees the client, which must have no call running.
 func (c *Client) Free() { c.api.clientFree(c.handle) }
+
+// CarriesWholeJournal says whether a recorded activation, an encoded
+// PollWorkflowExecutionResponse, has its run's whole journal. One that has only
+// what was new to a worker is nothing that a replay can start from.
+func (a *API) CarriesWholeJournal(recorded []byte) (bool, error) {
+	var out buffer
+	ptr, n := Bytes(recorded)
+	status := a.replayWhole(ptr, n, &out)
+	answer, err := a.answered(status, out)
+	return len(answer) == 1 && answer[0] == 1, err
+}
+
+// ResolveRecorded is what a worker of the namespace is given for a recorded
+// activation: an encoded RunActivation.
+func (a *API) ResolveRecorded(recorded []byte, namespace string) ([]byte, error) {
+	var out buffer
+	ptr, n := Bytes(recorded)
+	name, nameLength := Bytes([]byte(namespace))
+	status := a.replayResolve(ptr, n, name, nameLength, &out)
+	return a.answered(status, out)
+}
+
+// CheckRecorded compares a worker's answer to a recorded activation, an encoded
+// RunActivationResult, with the history that the activation carried. It returns
+// an encoded ReplayCheck.
+func (a *API) CheckRecorded(recorded, result []byte) ([]byte, error) {
+	var out buffer
+	ptr, n := Bytes(recorded)
+	answer, answerLength := Bytes(result)
+	status := a.replayCheck(ptr, n, answer, answerLength, &out)
+	return a.answered(status, out)
+}
 
 // NextLog waits for a line of the library's own log: an encoded LogRecord. One
 // call at a time is to wait for it.

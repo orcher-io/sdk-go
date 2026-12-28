@@ -23,6 +23,8 @@ var (
 	Runs func(workflow any) bool
 	// RetryPolicy is an orcher.RetryPolicy as the protocols carry it.
 	RetryPolicy func(policy any) *kernel.RetryPolicy
+	// CoreFailure is an error of the core library as package orcher returns it.
+	CoreFailure func(error) error
 	// Failure is an error as the protocols carry it.
 	Failure func(error) *kernel.Failure
 	// TaskContext is an orcher.TaskContext for an assignment.
