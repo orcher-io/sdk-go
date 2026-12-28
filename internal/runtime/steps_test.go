@@ -119,6 +119,11 @@ func TestChildWorkflows(t *testing.T) {
 	if sent := calls[3].GetSendEvent(); calls[2].StepId != "value-2" || sent.GetWorkflowId() != "mine" || sent.GetName() != "go" || string(sent.GetPayload().GetData()) != "true" {
 		t.Errorf("the event: %v", calls[2:])
 	}
+	// The engine delivers an event once for each step id, which sdk-core makes
+	// of the call's number.
+	if calls[3].Seq != 2 {
+		t.Errorf("the event is call %d, not that of the value recorded with it", calls[3].Seq)
+	}
 
 	h.Recorded = []string{"mine", "lineage-child-1", "value-2"}
 	h.Complete("value-2", "null")
