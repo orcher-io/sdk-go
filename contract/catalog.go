@@ -283,6 +283,66 @@ var waitForEventTimeout = orcher.Workflow("wait_for_event_timeout", func(ctx *or
 	return object{"received": received, "timed_out": !arrived}, err
 })
 
+var childWaitsForEvent = orcher.Workflow("child_waits_for_event", func(ctx *orcher.WorkflowContext, _ none) (any, error) {
+	return ctx.WaitForEvent[any]("contract_event")
+})
+
+var parentSendsEveryChildAnEvent = orcher.Workflow("parent_sends_every_child_an_event", func(ctx *orcher.WorkflowContext, input struct {
+	Children int `json:"children"`
+}) (object, error) {
+	children := make([]*orcher.ChildWorkflowHandle[any], input.Children)
+	for i := range children {
+		child, err := ctx.StartChildWorkflow(childWaitsForEvent, none{}).Get()
+		if err != nil {
+			return nil, err
+		}
+		children[i] = child
+	}
+	for i, child := range children {
+		if err := child.SendEvent("contract_event", i); err != nil {
+			return nil, err
+		}
+	}
+	received := make([]any, len(children))
+	for i, child := range children {
+		var err error
+		if received[i], err = child.Result(); err != nil {
+			return nil, err
+		}
+	}
+	return object{"received": received}, nil
+})
+
+var childWaitsForThreeEvents = orcher.Workflow("child_waits_for_three_events", func(ctx *orcher.WorkflowContext, _ none) (object, error) {
+	var received []any
+	for _, name := range []string{"first", "second", "third"} {
+		payload, err := ctx.WaitForEvent[any](name)
+		if err != nil {
+			return nil, err
+		}
+		received = append(received, payload)
+	}
+	return object{"received": received}, nil
+})
+
+var parentSendsOneChildThreeEvents = orcher.Workflow("parent_sends_one_child_three_events", func(ctx *orcher.WorkflowContext, _ none) (object, error) {
+	child, err := ctx.StartChildWorkflow(childWaitsForThreeEvents, none{}).Get()
+	if err != nil {
+		return nil, err
+	}
+	for i, name := range []string{"first", "second", "third"} {
+		if name == "third" {
+			if err := ctx.Sleep(time.Second); err != nil {
+				return nil, err
+			}
+		}
+		if err := child.SendEvent(name, i+1); err != nil {
+			return nil, err
+		}
+	}
+	return child.Result()
+})
+
 // Cancellation.
 
 var cancelCleanup = orcher.Task("cancel_cleanup", func(ctx orcher.TaskContext, _ none) (string, error) {
