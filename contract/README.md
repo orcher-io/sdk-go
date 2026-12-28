@@ -5,19 +5,20 @@ run against a real engine. It finds what unit tests cannot: a worker that
 silently runs nothing, reports a failure wrongly or ignores an option.
 
 The scenarios and the judging of them are sdk-core's: `verify/scenarios.json`
-there holds the scenarios, and orcher-verify runs them against this SDK's
-worker. The Rust, Python, TypeScript and Go SDKs serve the same workflows by the
+there holds the scenarios, and orcher-verify starts this worker, runs them
+against it and stops it. Every SDK's worker serves the same workflows by the
 same names.
 
 - `catalog.go`: the workflows, tasks and actors the worker serves.
-- `main.go`: starts the worker, has orcher-verify run the scenarios, then runs
-  those that need workers of their own. It exits with 1 when one fails and 2
-  when it cannot run.
-- `harness-scenarios.json`: those last ones, copied from sdk-core's file.
-- `orcher-verify.rev`: the sdk-core commit to install orcher-verify from.
+- `main.go`: the worker. sdk-core's `verify/README.md` lists the environment
+  variables that orcher-verify gives it.
+
+CI runs the suite against the newest engine release, with the `contract` action
+of sdk-core. The sdk-core commit in `.github/workflows/ci.yml` says which
+scenarios run.
 
 To add a scenario, add it to sdk-core, serve its workflow in every SDK's
-catalog, and move `orcher-verify.rev` to the sdk-core commit that has it.
+catalog, and move the action in `ci.yml` to the sdk-core commit that has it.
 
 ## Running it
 
@@ -33,19 +34,15 @@ ORCHER_TIMEOUT_WATCHER_GRACE_SECS=1
 The last three let the engine notice a dead worker in seconds rather than after
 a minute. Without them the scenarios about dead workers fail or take minutes.
 
-Then create the namespace the suite runs in, install orcher-verify, and run:
+Then install orcher-verify from the commit in `ci.yml`, and run:
 
 ```bash
-orcher namespace create contract
 cargo install --locked --git https://github.com/orcher-io/sdk-core \
-  --rev "$(cat contract/orcher-verify.rev)" orcher-verify
-go run ./contract
+  --rev <commit> orcher-verify
+go build -o /tmp/contract-worker ./contract
+orcher-verify scenarios --server-url http://localhost:50051 --sdk go \
+  --worker-command /tmp/contract-worker
 ```
 
-The namespace is not `default` on purpose: a child workflow created in the wrong
-namespace would land in the right one there by luck. `ORCHER_NAMESPACE`,
-`ORCHER_SERVER_URL` and `ORCHER_VERIFY` name another namespace, engine or
-orcher-verify, and `go run ./contract -h` lists the flags.
-
-`engine-restart-then-dispatch` is skipped unless `ORCHER_CONTRACT_RESTART_CMD`
-is a command that restarts the engine.
+`engine-restart-then-dispatch` is skipped without `--restart-command`, a command
+that restarts the engine.
