@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.0](https://github.com/orcher-io/sdk-go/compare/v0.1.2...v0.2.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **workflow:** remove the session options nothing reads ([#27](https://github.com/orcher-io/sdk-go/issues/27))
+
+### Features
+
+* **client:** manage namespaces ([#32](https://github.com/orcher-io/sdk-go/issues/32)) ([dcab233](https://github.com/orcher-io/sdk-go/commit/dcab2336aa37ccb15bf6c5444214454c9da1cc54))
+* **deps:** move to sdk-core 0.29.0 ([#24](https://github.com/orcher-io/sdk-go/issues/24)) ([3af9fb7](https://github.com/orcher-io/sdk-go/commit/3af9fb75a8d3e37a9b0e6d3e9c14fb26e53d36b7))
+* **deps:** move to sdk-core 0.29.1 ([#30](https://github.com/orcher-io/sdk-go/issues/30)) ([c92a7fe](https://github.com/orcher-io/sdk-go/commit/c92a7fe011f9af40f97f384618ccc15ddd087b4e))
+* refuse payloads that are not encrypted when asked ([#25](https://github.com/orcher-io/sdk-go/issues/25)) ([e56d393](https://github.com/orcher-io/sdk-go/commit/e56d39357bbf10b3a704ddd2f6f57f1d7166c848))
+* **testing:** replay the histories of real runs in a test ([#31](https://github.com/orcher-io/sdk-go/issues/31)) ([ff49357](https://github.com/orcher-io/sdk-go/commit/ff493575d762ff18c70199137b6de7546465e1f3))
+* **worker:** write the core's log lines to the worker's logger ([#26](https://github.com/orcher-io/sdk-go/issues/26)) ([a8cbbd9](https://github.com/orcher-io/sdk-go/commit/a8cbbd90947a1a55509104a7cde19006b248bddf))
+* **workflow:** remove the session options nothing reads ([#27](https://github.com/orcher-io/sdk-go/issues/27)) ([19b14a1](https://github.com/orcher-io/sdk-go/commit/19b14a1d77f16f9f7d6ef77a6e3406825a99eb1b))
+
+
+### Documentation
+
+* link the Discord server ([#22](https://github.com/orcher-io/sdk-go/issues/22)) ([197bdf2](https://github.com/orcher-io/sdk-go/commit/197bdf2eafad3943f7b8388eb560c99c8859ce41))
+
 ## [0.1.2](https://github.com/orcher-io/sdk-go/compare/v0.1.1...v0.1.2) (2026-12-25)
 
 
