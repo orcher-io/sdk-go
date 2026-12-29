@@ -36,17 +36,19 @@ jobs:
       - name: Go is formatted
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - name: go.mod is tidy
-        run: go mod tidy -diff
+        run: go mod tidy -diff && go -C orcherotel mod tidy -diff
       - name: Every platform compiles without cgo
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             echo "$target"
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go vet ./...
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go -C orcherotel vet ./...
           done
       - run: cargo fmt --manifest-path "$TESTLIB" --check
       - run: cargo clippy --manifest-path "$TESTLIB" --release --all-targets -- -D warnings
       - run: cargo build --manifest-path "$TESTLIB" --release
       - run: go test -race ./...
+      - run: go -C orcherotel test -race ./...
 
   # GitHub runs few Mac jobs at a time, so a pull request waits for one only
   # when it changes how the library is loaded and called. A release pull
