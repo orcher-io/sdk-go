@@ -133,7 +133,7 @@ func TestTasksAndOperationsAreLogged(t *testing.T) {
 func TestALengthBelowZeroIsTheDefault(t *testing.T) {
 	log, lines := logged()
 	i := NewLoggingInterceptor(LoggingOptions{LogInput: true, LogOutput: true, MaxInputLength: -1, MaxOutputLength: -1})
-	ctx := newTaskContext(t.Context(), &host.TaskAssignment{}, nil, log)
+	ctx := newTaskContext(t.Context(), &host.TaskAssignment{}, &fakeHost{}, log)
 	long := strings.Repeat("a", 600)
 	if _, err := i.Task(ctx, long, func(TaskContext, any) (any, error) { return long, nil }); err != nil {
 		t.Fatal(err)
