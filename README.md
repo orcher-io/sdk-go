@@ -454,6 +454,9 @@ var Timing = orcher.Interceptor{
 ends, how long it took and why it failed. Inputs and results are left out unless
 you ask for them.
 
+Package [orcherotel](orcherotel) has two more, which trace and measure a worker
+with OpenTelemetry.
+
 A plugin brings tasks and interceptors with settings of their own. Its tasks are
 defined with no function, for workflows to call, and it gives the worker the
 functions:

@@ -6,6 +6,10 @@ name: Release
 # version is 0.1.0. Before 1.0, features and fixes bump the patch and a
 # breaking change bumps the minor.
 #
+# orcherotel is a module of its own: it has its own pull request, version and
+# tags, such as orcherotel/v0.1.0. When it needs a new version of the SDK,
+# release the SDK first.
+#
 # release-please also writes the version into worker.go, where the SDK reads
 # the one it reports to the engine (see release-please-config.json).
 on:
@@ -29,6 +33,8 @@ jobs:
     outputs:
       released: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
+      orcherotel_released: ${{ steps.release.outputs['orcherotel--release_created'] }}
+      orcherotel_tag: ${{ steps.release.outputs['orcherotel--tag_name'] }}
     steps:
       - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         id: release
@@ -71,3 +77,27 @@ jobs:
           # that it cannot connect.
           ORCHER_SERVER_URL=http://127.0.0.1:1 ./app.exe 2>&1 | tee out.txt || true
           grep UNAVAILABLE out.txt
+
+  install-orcherotel:
+    needs: release-please
+    if: needs.release-please.outputs.orcherotel_released == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.orcherotel_tag }}
+          path: release
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: release/orcherotel/go.mod
+          cache: false
+      - name: Build a program with it in a new project
+        env:
+          TAG: ${{ needs.release-please.outputs.orcherotel_tag }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir app && cd app
+          printf 'package main\n\nimport "github.com/orcher-io/sdk-go/orcherotel"\n\nfunc main() {\n\tprintln(orcherotel.NewMetricsInterceptor(orcherotel.MetricsOptions{}).Name)\n}\n' > main.go
+          go mod init example.com/app
+          go get "github.com/orcher-io/sdk-go/orcherotel@${TAG#orcherotel/}"
+          go run .

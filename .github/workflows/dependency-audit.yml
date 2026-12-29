@@ -7,8 +7,8 @@ name: Dependency audit
 on:
   pull_request:
     paths:
-      - "go.mod"
-      - "go.sum"
+      - "**/go.mod"
+      - "**/go.sum"
       - "**/*.go"
       - ".github/workflows/dependency-audit.yml"
   schedule:
@@ -33,3 +33,4 @@ jobs:
           go-version-file: go.mod
       # Reports only the vulnerable code this module can reach.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C orcherotel ./...
