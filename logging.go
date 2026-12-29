@@ -21,7 +21,7 @@ type LoggingOptions struct {
 	// LogOutput adds the result to the line of an end, as JSON.
 	LogOutput bool
 	// MaxInputLength and MaxOutputLength cut what is logged to that many
-	// bytes. The default is 500.
+	// bytes. The default, for 0 or less, is 500.
 	MaxInputLength, MaxOutputLength int
 }
 
@@ -38,8 +38,8 @@ type LoggingOptions struct {
 // once however often its code is replayed, and its duration is from when the
 // run started, waits included.
 func NewLoggingInterceptor(options LoggingOptions) Interceptor {
-	options.MaxInputLength = cmp.Or(options.MaxInputLength, 500)
-	options.MaxOutputLength = cmp.Or(options.MaxOutputLength, 500)
+	options.MaxInputLength = cmp.Or(max(options.MaxInputLength, 0), 500)
+	options.MaxOutputLength = cmp.Or(max(options.MaxOutputLength, 0), 500)
 	return Interceptor{
 		Name: "logging",
 		Workflow: func(ctx *WorkflowContext, input any, next WorkflowNext) (any, error) {
