@@ -72,11 +72,13 @@ type workflowSetup struct {
 	// pluginTasks is the tasks that plugins gave the worker, by name, whose
 	// options take the place of those of their definitions.
 	pluginTasks map[string]*taskDefinition
+	log         *slog.Logger
 }
 
 // newWorkflowRunner is what runs these workflows and answers these queries and
 // updates of them.
 func newWorkflowRunner(workflows []*workflowDefinition, queries, updates []*handlerDefinition, setup workflowSetup, log *slog.Logger) *runtime.Runner {
+	setup.log = log
 	contextOf := func(r *runtime.Run) *WorkflowContext { return &WorkflowContext{run: r, worker: &setup} }
 	code := make(map[string]runtime.Workflow, len(workflows))
 	for _, d := range workflows {
