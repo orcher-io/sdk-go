@@ -59,3 +59,8 @@ cargo clippy --manifest-path internal/core/testlib/Cargo.toml --release --all-ta
 Follow the [organization's contribution guide](https://github.com/orcher-io/.github/blob/main/CONTRIBUTING.md).
 Keep the change to one topic, use a Conventional Commit title and say in
 the template what you tested and what you skipped.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[Apache License, Version 2.0](LICENSE).
