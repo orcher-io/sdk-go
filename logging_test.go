@@ -59,6 +59,7 @@ func TestAWorkflowsLinesAreWrittenOnce(t *testing.T) {
 		want string
 	}{
 		"failed":    {func(*WorkflowContext, string) (string, error) { return "", errors.New("odd") }, `level=ERROR msg="workflow failed"` + who + ` duration=D error=odd`},
+		"panicked": {func(*WorkflowContext, string) (string, error) { panic("oh no") }, `level=ERROR msg="workflow panicked"` + who + ` panic="oh no"`},
 		"restarted": {func(ctx *WorkflowContext, _ string) (string, error) { return "", ctx.RestartFresh("again") }, `level=INFO msg="workflow restarted fresh"` + who + ` duration=D`},
 		"cannot restart": {func(ctx *WorkflowContext, _ string) (string, error) { return "", ctx.RestartFresh(func() {}) },
 			`level=ERROR msg="workflow failed"`},
@@ -66,6 +67,8 @@ func TestAWorkflowsLinesAreWrittenOnce(t *testing.T) {
 		run(c.f).Next(false)
 		if got := lines(); !strings.HasPrefix(got, started+"\n"+c.want) {
 			t.Errorf("%s: %s", name, got)
+		} else if name == "panicked" && !strings.HasSuffix(got, `msg="workflow failed"`+who+` duration=D error="workflow panicked: oh no"`) {
+			t.Errorf("the panic was not logged as a failure: %s", got)
 		}
 	}
 
@@ -87,6 +90,8 @@ func TestTasksAndOperationsAreLogged(t *testing.T) {
 		switch s {
 		case "fail":
 			return "", errors.New("odd")
+		case "panic":
+			panic("oh no")
 		case "cancel":
 			<-ctx.Done()
 			return "", ctx.Err()
@@ -106,6 +111,7 @@ func TestTasksAndOperationsAreLogged(t *testing.T) {
 		"go":     `level=INFO msg="task completed"` + who + ` duration=D output="\"dø...`,
 		"fail":   `level=ERROR msg="task failed"` + who + ` duration=D error=odd`,
 		"cancel": `level=INFO msg="task cancelled"` + who + ` duration=D`,
+		"panic":  `level=ERROR msg="task panicked"` + who + ` panic="oh no"`,
 	} {
 		got := try(input, input == "cancel")
 		if !strings.HasPrefix(got, `level=INFO msg="task started"`+who+` input="\"`+input+`\""`+"\n"+want) {

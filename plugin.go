@@ -3,6 +3,7 @@ package orcher
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 
 	"github.com/orcher-io/sdk-go/internal/runtime"
@@ -99,7 +100,8 @@ func (b *WorkerBuilder) Interceptor(interceptor Interceptor) *WorkerBuilder {
 //
 // Each function is given the input and calls next to go on, with the same
 // context or one made from it, and returns what next did or something else in
-// its place. One that is nil wraps nothing.
+// its place. One that is nil wraps nothing. A function that panics is one that
+// failed: next returns an error.
 //
 //	orcher.Interceptor{
 //		Name: "timing",
@@ -173,7 +175,7 @@ func invoke[C, I, O any](what, name string, ctx C, input []byte, within []around
 			if err != nil {
 				return nil, NewNonRetryableError("InvalidInput", runtime.Named("the input of "+what, name, err).Error())
 			}
-			return f(ctx, value)
+			return runtime.Caught(what, func() *slog.Logger { return loggerOf(ctx) }, func() (O, error) { return f(ctx, value) })
 		}
 		for i := len(within) - 1; i >= 0; i-- {
 			inner, wrap := next, within[i]
@@ -194,6 +196,14 @@ func invoke[C, I, O any](what, name string, ctx C, input []byte, within []around
 		return nil, NewNonRetryableError("InvalidResult", runtime.Named("the result of "+what, name, err).Error())
 	}
 	return data, nil
+}
+
+// loggerOf is the logger of what runs with a context.
+func loggerOf(ctx any) *slog.Logger {
+	if c, ok := ctx.(*WorkflowContext); ok {
+		return c.worker.log.With("workflow", c.WorkflowType(), "workflow_id", c.WorkflowID(), "run_id", c.RunID(), "attempt", c.Attempt())
+	}
+	return ctx.(interface{ Logger() *slog.Logger }).Logger()
 }
 
 // as is a value that went through an interceptor, as the type it should have.

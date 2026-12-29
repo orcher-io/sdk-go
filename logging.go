@@ -36,16 +36,14 @@ type LoggingOptions struct {
 //
 // A failure is logged as an error and the rest as info. A workflow is logged
 // once however often its code is replayed, and its duration is from when the
-// run started, waits included. Code that panics gets no line for its end: the
-// worker logs the panic.
+// run started, waits included.
 func NewLoggingInterceptor(options LoggingOptions) Interceptor {
 	options.MaxInputLength = cmp.Or(options.MaxInputLength, 500)
 	options.MaxOutputLength = cmp.Or(options.MaxOutputLength, 500)
 	return Interceptor{
 		Name: "logging",
 		Workflow: func(ctx *WorkflowContext, input any, next WorkflowNext) (any, error) {
-			l := executionLog{&options, "workflow", ctx.worker.log.With("workflow", ctx.WorkflowType(),
-				"workflow_id", ctx.WorkflowID(), "run_id", ctx.RunID(), "attempt", ctx.Attempt())}
+			l := executionLog{&options, "workflow", loggerOf(ctx)}
 			started := ctx.Time().Now()
 			if !ctx.IsReplaying() {
 				l.started(input)
@@ -95,7 +93,7 @@ func (l executionLog) ended(took time.Duration, result any, err error, cancelled
 	level, end, attributes := slog.LevelInfo, " completed", []slog.Attr{slog.Duration("duration", took)}
 	restart, restarts := errors.AsType[*RestartFreshCall](err)
 	switch {
-	case restarts && restart.err == nil:
+	case restarts && restart.Unwrap() == nil:
 		end = " restarted fresh"
 	case cancelled:
 		end = " cancelled"

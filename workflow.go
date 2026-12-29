@@ -504,6 +504,10 @@ func (c *RestartFreshCall) Error() string {
 	return "the workflow restarts with a fresh history"
 }
 
+// Unwrap is why the workflow cannot restart, which makes the call a failure. It
+// is nil when it can.
+func (c *RestartFreshCall) Unwrap() error { return c.err }
+
 // RestartFresh ends this run and starts the workflow again with input and an
 // empty history, under the same workflow id. A workflow that goes on for long
 // does it from time to time, since a run gets slower to replay as its history
