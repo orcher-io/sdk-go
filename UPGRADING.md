@@ -25,6 +25,14 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
+## 0.2.1
+
+On engine 0.7.21 and later, 0.2.0 delivered only the first event that a run
+sent to its child workflows with `ChildWorkflowHandle.SendEvent`. 0.2.1
+delivers all of them, also in runs that 0.2.0 started. An event that 0.2.0
+already lost stays lost: a child that still waits for it needs the event sent
+again, for example with a `Client`.
+
 ## 0.2.0
 
 `SessionOptions.MaxConcurrentTasks` and `SessionOptions.HeartbeatInterval` are
