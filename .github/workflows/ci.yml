@@ -149,7 +149,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/contract-worker" ./contract
-      - uses: orcher-io/sdk-core/.github/actions/contract@cc349fea5f38bd210e73fdb8c39bfa676d6a207c
+      - uses: orcher-io/sdk-core/.github/actions/contract@7da778167ceb64ec349a8adda80125d979d347cd
         with:
           sdk: go
           worker-command: ${{ runner.temp }}/contract-worker
