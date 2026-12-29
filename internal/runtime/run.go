@@ -200,7 +200,7 @@ func (r *Run) Start(body func()) {
 			case nil, runDropped:
 			default:
 				r.fail(&Panicked{What: "workflow", Value: p})
-				r.runner.Log.Error("workflow code panicked",
+				r.runner.Log.Error("workflow panicked",
 					"workflow", r.ref.GetWorkflowType(), "workflow_id", r.ref.GetWorkflowId(),
 					"panic", p, "stack", stack())
 			}
