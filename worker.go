@@ -238,6 +238,33 @@ func (b *WorkerBuilder) MaxLiveRuns(n int) *WorkerBuilder {
 	return b
 }
 
+// Transport is how a worker gets its work from the engine. The zero value is
+// TransportPoll.
+type Transport int
+
+const (
+	// TransportPoll asks the engine for work, with several requests held open
+	// at once. It is the default.
+	TransportPoll Transport = iota
+	// TransportStream holds one stream open, on which the engine sends work as
+	// the worker has room for it, and the worker its results and heartbeats.
+	// With an engine that does not serve the stream, the worker polls.
+	TransportStream
+)
+
+// Transport is how the worker gets its work. The default is TransportPoll.
+func (b *WorkerBuilder) Transport(transport Transport) *WorkerBuilder {
+	switch transport {
+	case TransportPoll:
+		b.options.Transport = host.Transport_TRANSPORT_POLL
+	case TransportStream:
+		b.options.Transport = host.Transport_TRANSPORT_STREAM
+	default:
+		b.problems = append(b.problems, fmt.Errorf("Transport must be TransportPoll or TransportStream, got %d", transport))
+	}
+	return b
+}
+
 // ShutdownGraceTime is how long a stopping worker lets running work finish.
 // The default is 30 seconds.
 func (b *WorkerBuilder) ShutdownGraceTime(d time.Duration) *WorkerBuilder {

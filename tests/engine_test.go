@@ -283,13 +283,16 @@ func TestOnAnEngine(t *testing.T) {
 		t.Skip("ORCHER_TEST_SERVER is not set")
 	}
 	for _, live := range []int{0, 50} {
-		t.Run(fmt.Sprintf("holding %d runs", live), func(t *testing.T) { onAnEngine(t, server, live) })
+		t.Run(fmt.Sprintf("holding %d runs", live), func(t *testing.T) { onAnEngine(t, server, live, orcher.TransportPoll) })
 	}
+	// An engine serves the stream with ORCHER_WORKER_SESSIONS_ENABLED=true. The
+	// worker polls any other, and the test is the same.
+	t.Run("on a stream", func(t *testing.T) { onAnEngine(t, server, 0, orcher.TransportStream) })
 }
 
-func onAnEngine(t *testing.T, server string, live int) {
+func onAnEngine(t *testing.T, server string, live int, transport orcher.Transport) {
 	queue := "go-" + unique()
-	worker, err := orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).MaxLiveRuns(live).
+	worker, err := orcher.NewWorkerBuilder().ServerURL(server).TaskQueue(queue).MaxLiveRuns(live).Transport(transport).
 		Workflows(engineConfirm, engineEach, engineSteady, engineFailures, engineFails, engineCancelled, engineLong,
 			engineChild, engineParent, engineTotals, engineSendsMany, engineSendsEach, engineCart, engineRestarts).
 		Tasks(engineSend, engineDouble, engineCount, engineFlaky, engineDecline, enginePanic, engineWaits).

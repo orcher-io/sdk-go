@@ -21,7 +21,7 @@ func TestAWorkerSaysAllThatIsWrong(t *testing.T) {
 	elsewhere := Task[empty, empty]("elsewhere", nil)
 	run := func(TaskContext, empty) (empty, error) { return empty{}, nil }
 	first, second := Task("twice", run), Task("twice", run)
-	_, err := NewWorkerBuilder().MaxConcurrentTasks(0).
+	_, err := NewWorkerBuilder().MaxConcurrentTasks(0).Transport(7).
 		Tasks(first, first, second, Task("", run), elsewhere).
 		Build(t.Context())
 	if err == nil {
@@ -29,6 +29,7 @@ func TestAWorkerSaysAllThatIsWrong(t *testing.T) {
 	}
 	for _, want := range []string{
 		"MaxConcurrentTasks must be at least 1, got 0",
+		"Transport must be TransportPoll or TransportStream, got 7",
 		"needs a TaskQueue",
 		`task "twice" is defined twice, at `,
 		"has no name",

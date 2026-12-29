@@ -44,5 +44,9 @@ orcher-verify scenarios --server-url http://localhost:50051 --sdk go \
   --worker-command /tmp/contract-worker
 ```
 
+The worker polls for its work. Set `ORCHER_CONTRACT_TRANSPORT=stream` to run the
+scenarios over the worker stream instead, against an engine that serves it
+(`ORCHER_WORKER_SESSIONS_ENABLED=true`).
+
 `engine-restart-then-dispatch` is skipped without `--restart-command`, a command
 that restarts the engine.

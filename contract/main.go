@@ -39,6 +39,13 @@ func serve(ctx context.Context) error {
 	if os.Getenv("ORCHER_CONTRACT_NO_TASKS") != "" {
 		builder.Workflows(cancelQueuedTask)
 	}
+	switch transport := os.Getenv("ORCHER_CONTRACT_TRANSPORT"); transport {
+	case "", "poll":
+	case "stream":
+		builder.Transport(orcher.TransportStream)
+	default:
+		return fmt.Errorf("ORCHER_CONTRACT_TRANSPORT must be poll or stream, not %q", transport)
+	}
 	worker, err := builder.Build(ctx)
 	if err != nil {
 		return err
