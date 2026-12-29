@@ -42,6 +42,22 @@ func Guarded(what string, log *slog.Logger, f func() ([]byte, error)) (result []
 	return result, err
 }
 
+// Caught runs user code inside a worker's interceptors, which see a panic as
+// the error it fails with. The panic that drops a run goes on.
+func Caught[O any](what string, log func() *slog.Logger, f func() (O, error)) (result O, err error) {
+	defer func() {
+		switch p := recover().(type) {
+		case nil:
+		case runDropped:
+			panic(p)
+		default:
+			err = &Panicked{What: what, Value: p}
+			log().Error(what+" panicked", "panic", p, "stack", stack())
+		}
+	}()
+	return f()
+}
+
 // CallSite is the file and line that called the function calling CallSite.
 func CallSite() string {
 	_, file, line, ok := runtime.Caller(2)

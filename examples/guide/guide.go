@@ -250,6 +250,7 @@ func (m *Models) generate(ctx orcher.TaskContext, prompt string) (string, error)
 func withModels(key string) *orcher.WorkerBuilder {
 	return orcher.NewWorkerBuilder().
 		TaskQueue("orders").
+		Interceptor(orcher.NewLoggingInterceptor(orcher.LoggingOptions{})).
 		Interceptor(Timing).
 		Plugin(&Models{APIKey: key, Timeout: time.Minute})
 }

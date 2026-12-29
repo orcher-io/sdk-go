@@ -450,6 +450,10 @@ var Timing = orcher.Interceptor{
 }
 ```
 
+`NewLoggingInterceptor` is a ready-made one. It logs when each of them starts and
+ends, how long it took and why it failed. Inputs and results are left out unless
+you ask for them.
+
 A plugin brings tasks and interceptors with settings of their own. Its tasks are
 defined with no function, for workflows to call, and it gives the worker the
 functions:
@@ -476,6 +480,7 @@ func (m *Models) Setup(setup *orcher.PluginSetup) error {
 func withModels(key string) *orcher.WorkerBuilder {
 	return orcher.NewWorkerBuilder().
 		TaskQueue("orders").
+		Interceptor(orcher.NewLoggingInterceptor(orcher.LoggingOptions{})).
 		Interceptor(Timing).
 		Plugin(&Models{APIKey: key, Timeout: time.Minute})
 }
@@ -514,7 +519,11 @@ run that could not go on with the new code.
 
 <br />
 
-### <img height="16" src="https://octicons-col.vercel.app/tools/38BDF0"> Development
+### <img height="16" src="https://octicons-col.vercel.app/heart/38BDF0"> Contributing
 
-See [Contributing](CONTRIBUTING.md) for how to build the test library, run
-the checks and keep the examples in this guide up to date.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for how to build, test and propose a change.
+
+### <img height="16" src="https://octicons-col.vercel.app/law/38BDF0"> License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
