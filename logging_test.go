@@ -59,7 +59,7 @@ func TestAWorkflowsLinesAreWrittenOnce(t *testing.T) {
 		want string
 	}{
 		"failed":    {func(*WorkflowContext, string) (string, error) { return "", errors.New("odd") }, `level=ERROR msg="workflow failed"` + who + ` duration=D error=odd`},
-		"panicked": {func(*WorkflowContext, string) (string, error) { panic("oh no") }, `level=ERROR msg="workflow panicked"` + who + ` panic="oh no"`},
+		"panicked":  {func(*WorkflowContext, string) (string, error) { panic("oh no") }, `level=ERROR msg="workflow panicked"` + who + ` panic="oh no"`},
 		"restarted": {func(ctx *WorkflowContext, _ string) (string, error) { return "", ctx.RestartFresh("again") }, `level=INFO msg="workflow restarted fresh"` + who + ` duration=D`},
 		"cannot restart": {func(ctx *WorkflowContext, _ string) (string, error) { return "", ctx.RestartFresh(func() {}) },
 			`level=ERROR msg="workflow failed"`},
@@ -127,6 +127,19 @@ func TestTasksAndOperationsAreLogged(t *testing.T) {
 	who = ` actor=logged key=k operation=add execution_id=e`
 	if got, want := lines(), `level=INFO msg="operation started"`+who+" input=1\n"+`level=INFO msg="operation completed"`+who+` duration=D output=3`; got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestALengthBelowZeroIsTheDefault(t *testing.T) {
+	log, lines := logged()
+	i := NewLoggingInterceptor(LoggingOptions{LogInput: true, LogOutput: true, MaxInputLength: -1, MaxOutputLength: -1})
+	ctx := newTaskContext(t.Context(), &host.TaskAssignment{}, nil, log)
+	long := strings.Repeat("a", 600)
+	if _, err := i.Task(ctx, long, func(TaskContext, any) (any, error) { return long, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(lines(), strings.Repeat("a", 499)+"..."); got != 2 {
+		t.Errorf("%d values were cut at 500 bytes, not 2", got)
 	}
 }
 
