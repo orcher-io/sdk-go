@@ -2686,6 +2686,303 @@ func (x *ReplayViolation) GetActual() string {
 	return ""
 }
 
+// WireMetrics is what a worker's calls to the engine have done since it
+// started, as the host measures them the same way for every language: each
+// RPC method's calls, latency, outcomes and retries, and the work handed to
+// the language and reported back. Every count only grows, so a language that
+// reports rates subtracts the previous copy. A language reads one copy at a
+// time (orcher_host_wire_metrics in sdk-core's C interface) and reports it
+// through its own metrics library.
+type WireMetrics struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Each RPC method's measurements, by its full gRPC path, such as
+	// `/orcher.v1.ExecutionService/PollTaskExecution`. A method the worker has
+	// not called is absent.
+	Methods map[string]*MethodMetrics `protobuf:"bytes,1,rep,name=methods,proto3" json:"methods,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The work the worker handed to its language and reported back.
+	Work *WorkMetrics `protobuf:"bytes,2,opt,name=work,proto3" json:"work,omitempty"`
+	// Upper bounds, in milliseconds, of the latency buckets in every
+	// MethodMetrics.latency_buckets, in rising order. Sent with each copy so a
+	// host that changes its buckets needs no change in the language.
+	LatencyBucketBoundsMs []uint64 `protobuf:"varint,3,rep,packed,name=latency_bucket_bounds_ms,json=latencyBucketBoundsMs,proto3" json:"latency_bucket_bounds_ms,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *WireMetrics) Reset() {
+	*x = WireMetrics{}
+	mi := &file_host_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WireMetrics) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WireMetrics) ProtoMessage() {}
+
+func (x *WireMetrics) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WireMetrics.ProtoReflect.Descriptor instead.
+func (*WireMetrics) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *WireMetrics) GetMethods() map[string]*MethodMetrics {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
+func (x *WireMetrics) GetWork() *WorkMetrics {
+	if x != nil {
+		return x.Work
+	}
+	return nil
+}
+
+func (x *WireMetrics) GetLatencyBucketBoundsMs() []uint64 {
+	if x != nil {
+		return x.LatencyBucketBoundsMs
+	}
+	return nil
+}
+
+// MethodMetrics is what the worker's calls of one RPC method have done.
+type MethodMetrics struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Calls sent.
+	Calls uint64 `protobuf:"varint,1,opt,name=calls,proto3" json:"calls,omitempty"`
+	// Calls the engine answered with a gRPC status other than OK, by the
+	// status's code number. A code no call got is absent.
+	StatusErrors map[int32]uint64 `protobuf:"bytes,2,rep,name=status_errors,json=statusErrors,proto3" json:"status_errors,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Calls that got no answer from the engine: the connection or transport
+	// failed.
+	TransportErrors uint64 `protobuf:"varint,3,opt,name=transport_errors,json=transportErrors,proto3" json:"transport_errors,omitempty"`
+	// Calls sent again after an earlier attempt of the same call failed.
+	Retries uint64 `protobuf:"varint,4,opt,name=retries,proto3" json:"retries,omitempty"`
+	// Calls by latency to the first response: one count for each bound in
+	// WireMetrics.latency_bucket_bounds_ms (calls at or under it and over the
+	// one before), and one more, last, for calls slower than the last bound.
+	LatencyBuckets []uint64 `protobuf:"varint,5,rep,packed,name=latency_buckets,json=latencyBuckets,proto3" json:"latency_buckets,omitempty"`
+	// The sum of all calls' latencies, in microseconds.
+	LatencyTotalUs uint64 `protobuf:"varint,6,opt,name=latency_total_us,json=latencyTotalUs,proto3" json:"latency_total_us,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *MethodMetrics) Reset() {
+	*x = MethodMetrics{}
+	mi := &file_host_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MethodMetrics) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MethodMetrics) ProtoMessage() {}
+
+func (x *MethodMetrics) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MethodMetrics.ProtoReflect.Descriptor instead.
+func (*MethodMetrics) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *MethodMetrics) GetCalls() uint64 {
+	if x != nil {
+		return x.Calls
+	}
+	return 0
+}
+
+func (x *MethodMetrics) GetStatusErrors() map[int32]uint64 {
+	if x != nil {
+		return x.StatusErrors
+	}
+	return nil
+}
+
+func (x *MethodMetrics) GetTransportErrors() uint64 {
+	if x != nil {
+		return x.TransportErrors
+	}
+	return 0
+}
+
+func (x *MethodMetrics) GetRetries() uint64 {
+	if x != nil {
+		return x.Retries
+	}
+	return 0
+}
+
+func (x *MethodMetrics) GetLatencyBuckets() []uint64 {
+	if x != nil {
+		return x.LatencyBuckets
+	}
+	return nil
+}
+
+func (x *MethodMetrics) GetLatencyTotalUs() uint64 {
+	if x != nil {
+		return x.LatencyTotalUs
+	}
+	return 0
+}
+
+// WorkMetrics is the work a worker handed to its language and the outcomes
+// it sent back.
+type WorkMetrics struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Workflow activations handed to the language.
+	Activations uint64 `protobuf:"varint,1,opt,name=activations,proto3" json:"activations,omitempty"`
+	// Journal entries those activations carried.
+	ActivationJournalEntries uint64 `protobuf:"varint,2,opt,name=activation_journal_entries,json=activationJournalEntries,proto3" json:"activation_journal_entries,omitempty"`
+	// Workflow activation outcomes sent: completions and failures.
+	WorkflowReports uint64 `protobuf:"varint,3,opt,name=workflow_reports,json=workflowReports,proto3" json:"workflow_reports,omitempty"`
+	// Commands those completions carried.
+	WorkflowCommands uint64 `protobuf:"varint,4,opt,name=workflow_commands,json=workflowCommands,proto3" json:"workflow_commands,omitempty"`
+	// Workflow activation outcomes sent as failures.
+	WorkflowFailures uint64 `protobuf:"varint,5,opt,name=workflow_failures,json=workflowFailures,proto3" json:"workflow_failures,omitempty"`
+	// Tasks handed to the language.
+	Tasks uint64 `protobuf:"varint,6,opt,name=tasks,proto3" json:"tasks,omitempty"`
+	// Bytes of those tasks' input.
+	TaskInputBytes uint64 `protobuf:"varint,7,opt,name=task_input_bytes,json=taskInputBytes,proto3" json:"task_input_bytes,omitempty"`
+	// Task outcomes sent: completions and failures.
+	TaskReports uint64 `protobuf:"varint,8,opt,name=task_reports,json=taskReports,proto3" json:"task_reports,omitempty"`
+	// Bytes of the results those completions carried.
+	TaskResultBytes uint64 `protobuf:"varint,9,opt,name=task_result_bytes,json=taskResultBytes,proto3" json:"task_result_bytes,omitempty"`
+	// Task outcomes sent as failures.
+	TaskFailures  uint64 `protobuf:"varint,10,opt,name=task_failures,json=taskFailures,proto3" json:"task_failures,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkMetrics) Reset() {
+	*x = WorkMetrics{}
+	mi := &file_host_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkMetrics) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkMetrics) ProtoMessage() {}
+
+func (x *WorkMetrics) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkMetrics.ProtoReflect.Descriptor instead.
+func (*WorkMetrics) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *WorkMetrics) GetActivations() uint64 {
+	if x != nil {
+		return x.Activations
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetActivationJournalEntries() uint64 {
+	if x != nil {
+		return x.ActivationJournalEntries
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetWorkflowReports() uint64 {
+	if x != nil {
+		return x.WorkflowReports
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetWorkflowCommands() uint64 {
+	if x != nil {
+		return x.WorkflowCommands
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetWorkflowFailures() uint64 {
+	if x != nil {
+		return x.WorkflowFailures
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetTasks() uint64 {
+	if x != nil {
+		return x.Tasks
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetTaskInputBytes() uint64 {
+	if x != nil {
+		return x.TaskInputBytes
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetTaskReports() uint64 {
+	if x != nil {
+		return x.TaskReports
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetTaskResultBytes() uint64 {
+	if x != nil {
+		return x.TaskResultBytes
+	}
+	return 0
+}
+
+func (x *WorkMetrics) GetTaskFailures() uint64 {
+	if x != nil {
+		return x.TaskFailures
+	}
+	return 0
+}
+
 var File_host_proto protoreflect.FileDescriptor
 
 const file_host_proto_rawDesc = "" +
@@ -2896,7 +3193,36 @@ const file_host_proto_rawDesc = "" +
 	"\astep_id\x18\x04 \x01(\tR\x06stepId\x12 \n" +
 	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1a\n" +
 	"\bexpected\x18\x06 \x01(\tR\bexpected\x12\x16\n" +
-	"\x06actual\x18\a \x01(\tR\x06actual*X\n" +
+	"\x06actual\x18\a \x01(\tR\x06actual\"\x96\x02\n" +
+	"\vWireMetrics\x12B\n" +
+	"\amethods\x18\x01 \x03(\v2(.orcher.host.v1.WireMetrics.MethodsEntryR\amethods\x12/\n" +
+	"\x04work\x18\x02 \x01(\v2\x1b.orcher.host.v1.WorkMetricsR\x04work\x127\n" +
+	"\x18latency_bucket_bounds_ms\x18\x03 \x03(\x04R\x15latencyBucketBoundsMs\x1aY\n" +
+	"\fMethodsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x123\n" +
+	"\x05value\x18\x02 \x01(\v2\x1d.orcher.host.v1.MethodMetricsR\x05value:\x028\x01\"\xd4\x02\n" +
+	"\rMethodMetrics\x12\x14\n" +
+	"\x05calls\x18\x01 \x01(\x04R\x05calls\x12T\n" +
+	"\rstatus_errors\x18\x02 \x03(\v2/.orcher.host.v1.MethodMetrics.StatusErrorsEntryR\fstatusErrors\x12)\n" +
+	"\x10transport_errors\x18\x03 \x01(\x04R\x0ftransportErrors\x12\x18\n" +
+	"\aretries\x18\x04 \x01(\x04R\aretries\x12'\n" +
+	"\x0flatency_buckets\x18\x05 \x03(\x04R\x0elatencyBuckets\x12(\n" +
+	"\x10latency_total_us\x18\x06 \x01(\x04R\x0elatencyTotalUs\x1a?\n" +
+	"\x11StatusErrorsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\x05R\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"\xa6\x03\n" +
+	"\vWorkMetrics\x12 \n" +
+	"\vactivations\x18\x01 \x01(\x04R\vactivations\x12<\n" +
+	"\x1aactivation_journal_entries\x18\x02 \x01(\x04R\x18activationJournalEntries\x12)\n" +
+	"\x10workflow_reports\x18\x03 \x01(\x04R\x0fworkflowReports\x12+\n" +
+	"\x11workflow_commands\x18\x04 \x01(\x04R\x10workflowCommands\x12+\n" +
+	"\x11workflow_failures\x18\x05 \x01(\x04R\x10workflowFailures\x12\x14\n" +
+	"\x05tasks\x18\x06 \x01(\x04R\x05tasks\x12(\n" +
+	"\x10task_input_bytes\x18\a \x01(\x04R\x0etaskInputBytes\x12!\n" +
+	"\ftask_reports\x18\b \x01(\x04R\vtaskReports\x12*\n" +
+	"\x11task_result_bytes\x18\t \x01(\x04R\x0ftaskResultBytes\x12#\n" +
+	"\rtask_failures\x18\n" +
+	" \x01(\x04R\ftaskFailures*X\n" +
 	"\tActorMode\x12\x1a\n" +
 	"\x16ACTOR_MODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ACTOR_MODE_EXCLUSIVE\x10\x01\x12\x15\n" +
@@ -2928,7 +3254,7 @@ func file_host_proto_rawDescGZIP() []byte {
 }
 
 var file_host_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_host_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_host_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_host_proto_goTypes = []any{
 	(ActorMode)(0),                // 0: orcher.host.v1.ActorMode
 	(PayloadCompression)(0),       // 1: orcher.host.v1.PayloadCompression
@@ -2964,67 +3290,76 @@ var file_host_proto_goTypes = []any{
 	(*LogRecord)(nil),             // 31: orcher.host.v1.LogRecord
 	(*ReplayCheck)(nil),           // 32: orcher.host.v1.ReplayCheck
 	(*ReplayViolation)(nil),       // 33: orcher.host.v1.ReplayViolation
-	nil,                           // 34: orcher.host.v1.TaskAssignment.HeadersEntry
-	nil,                           // 35: orcher.host.v1.ActorOperation.MetadataEntry
-	nil,                           // 36: orcher.host.v1.PayloadSeal.DecryptionKeysEntry
-	nil,                           // 37: orcher.host.v1.LogRecord.FieldsEntry
-	(*kernel.RunRef)(nil),         // 38: orcher.kernel.v1.RunRef
-	(*kernel.Payload)(nil),        // 39: orcher.kernel.v1.Payload
-	(*durationpb.Duration)(nil),   // 40: google.protobuf.Duration
-	(*kernel.RateLimit)(nil),      // 41: orcher.kernel.v1.RateLimit
-	(*kernel.Failure)(nil),        // 42: orcher.kernel.v1.Failure
-	(kernel.StepIdScheme)(0),      // 43: orcher.kernel.v1.StepIdScheme
-	(*timestamppb.Timestamp)(nil), // 44: google.protobuf.Timestamp
+	(*WireMetrics)(nil),           // 34: orcher.host.v1.WireMetrics
+	(*MethodMetrics)(nil),         // 35: orcher.host.v1.MethodMetrics
+	(*WorkMetrics)(nil),           // 36: orcher.host.v1.WorkMetrics
+	nil,                           // 37: orcher.host.v1.TaskAssignment.HeadersEntry
+	nil,                           // 38: orcher.host.v1.ActorOperation.MetadataEntry
+	nil,                           // 39: orcher.host.v1.PayloadSeal.DecryptionKeysEntry
+	nil,                           // 40: orcher.host.v1.LogRecord.FieldsEntry
+	nil,                           // 41: orcher.host.v1.WireMetrics.MethodsEntry
+	nil,                           // 42: orcher.host.v1.MethodMetrics.StatusErrorsEntry
+	(*kernel.RunRef)(nil),         // 43: orcher.kernel.v1.RunRef
+	(*kernel.Payload)(nil),        // 44: orcher.kernel.v1.Payload
+	(*durationpb.Duration)(nil),   // 45: google.protobuf.Duration
+	(*kernel.RateLimit)(nil),      // 46: orcher.kernel.v1.RateLimit
+	(*kernel.Failure)(nil),        // 47: orcher.kernel.v1.Failure
+	(kernel.StepIdScheme)(0),      // 48: orcher.kernel.v1.StepIdScheme
+	(*timestamppb.Timestamp)(nil), // 49: google.protobuf.Timestamp
 }
 var file_host_proto_depIdxs = []int32{
-	38, // 0: orcher.host.v1.TaskAssignment.run:type_name -> orcher.kernel.v1.RunRef
-	39, // 1: orcher.host.v1.TaskAssignment.input:type_name -> orcher.kernel.v1.Payload
-	40, // 2: orcher.host.v1.TaskAssignment.attempt_timeout:type_name -> google.protobuf.Duration
-	40, // 3: orcher.host.v1.TaskAssignment.heartbeat_timeout:type_name -> google.protobuf.Duration
-	34, // 4: orcher.host.v1.TaskAssignment.headers:type_name -> orcher.host.v1.TaskAssignment.HeadersEntry
-	41, // 5: orcher.host.v1.TaskAssignment.rate_limit:type_name -> orcher.kernel.v1.RateLimit
-	39, // 6: orcher.host.v1.TaskHeartbeat.details:type_name -> orcher.kernel.v1.Payload
-	39, // 7: orcher.host.v1.TaskOutcome.value:type_name -> orcher.kernel.v1.Payload
-	42, // 8: orcher.host.v1.TaskOutcome.failure:type_name -> orcher.kernel.v1.Failure
-	40, // 9: orcher.host.v1.TaskOutcome.rate_limited_for:type_name -> google.protobuf.Duration
+	43, // 0: orcher.host.v1.TaskAssignment.run:type_name -> orcher.kernel.v1.RunRef
+	44, // 1: orcher.host.v1.TaskAssignment.input:type_name -> orcher.kernel.v1.Payload
+	45, // 2: orcher.host.v1.TaskAssignment.attempt_timeout:type_name -> google.protobuf.Duration
+	45, // 3: orcher.host.v1.TaskAssignment.heartbeat_timeout:type_name -> google.protobuf.Duration
+	37, // 4: orcher.host.v1.TaskAssignment.headers:type_name -> orcher.host.v1.TaskAssignment.HeadersEntry
+	46, // 5: orcher.host.v1.TaskAssignment.rate_limit:type_name -> orcher.kernel.v1.RateLimit
+	44, // 6: orcher.host.v1.TaskHeartbeat.details:type_name -> orcher.kernel.v1.Payload
+	44, // 7: orcher.host.v1.TaskOutcome.value:type_name -> orcher.kernel.v1.Payload
+	47, // 8: orcher.host.v1.TaskOutcome.failure:type_name -> orcher.kernel.v1.Failure
+	45, // 9: orcher.host.v1.TaskOutcome.rate_limited_for:type_name -> google.protobuf.Duration
 	8,  // 10: orcher.host.v1.TaskOutcome.usage:type_name -> orcher.host.v1.TaskUsage
 	10, // 11: orcher.host.v1.StreamAppend.actor_operation:type_name -> orcher.host.v1.ActorOperationRef
 	11, // 12: orcher.host.v1.StreamAppend.chunks:type_name -> orcher.host.v1.StreamChunk
-	39, // 13: orcher.host.v1.StreamChunk.data:type_name -> orcher.kernel.v1.Payload
-	39, // 14: orcher.host.v1.ActorOperation.payload:type_name -> orcher.kernel.v1.Payload
+	44, // 13: orcher.host.v1.StreamChunk.data:type_name -> orcher.kernel.v1.Payload
+	44, // 14: orcher.host.v1.ActorOperation.payload:type_name -> orcher.kernel.v1.Payload
 	0,  // 15: orcher.host.v1.ActorOperation.mode:type_name -> orcher.host.v1.ActorMode
-	35, // 16: orcher.host.v1.ActorOperation.metadata:type_name -> orcher.host.v1.ActorOperation.MetadataEntry
-	39, // 17: orcher.host.v1.ActorResult.value:type_name -> orcher.kernel.v1.Payload
-	42, // 18: orcher.host.v1.ActorResult.failure:type_name -> orcher.kernel.v1.Failure
+	38, // 16: orcher.host.v1.ActorOperation.metadata:type_name -> orcher.host.v1.ActorOperation.MetadataEntry
+	44, // 17: orcher.host.v1.ActorResult.value:type_name -> orcher.kernel.v1.Payload
+	47, // 18: orcher.host.v1.ActorResult.failure:type_name -> orcher.kernel.v1.Failure
 	15, // 19: orcher.host.v1.GetState.scope:type_name -> orcher.host.v1.StateScope
 	15, // 20: orcher.host.v1.SetState.scope:type_name -> orcher.host.v1.StateScope
 	15, // 21: orcher.host.v1.DeleteState.scope:type_name -> orcher.host.v1.StateScope
 	15, // 22: orcher.host.v1.ListStateKeys.scope:type_name -> orcher.host.v1.StateScope
 	25, // 23: orcher.host.v1.ConnectOptions.tls:type_name -> orcher.host.v1.Tls
-	40, // 24: orcher.host.v1.ConnectOptions.connect_timeout:type_name -> google.protobuf.Duration
+	45, // 24: orcher.host.v1.ConnectOptions.connect_timeout:type_name -> google.protobuf.Duration
 	26, // 25: orcher.host.v1.ConnectOptions.payload_seal:type_name -> orcher.host.v1.PayloadSeal
-	36, // 26: orcher.host.v1.PayloadSeal.decryption_keys:type_name -> orcher.host.v1.PayloadSeal.DecryptionKeysEntry
+	39, // 26: orcher.host.v1.PayloadSeal.decryption_keys:type_name -> orcher.host.v1.PayloadSeal.DecryptionKeysEntry
 	1,  // 27: orcher.host.v1.PayloadSeal.compression:type_name -> orcher.host.v1.PayloadCompression
 	24, // 28: orcher.host.v1.HostOptions.connection:type_name -> orcher.host.v1.ConnectOptions
 	28, // 29: orcher.host.v1.HostOptions.actor_handlers:type_name -> orcher.host.v1.ActorHandler
-	40, // 30: orcher.host.v1.HostOptions.heartbeat_interval:type_name -> google.protobuf.Duration
-	40, // 31: orcher.host.v1.HostOptions.shutdown_grace:type_name -> google.protobuf.Duration
-	43, // 32: orcher.host.v1.HostOptions.step_ids:type_name -> orcher.kernel.v1.StepIdScheme
+	45, // 30: orcher.host.v1.HostOptions.heartbeat_interval:type_name -> google.protobuf.Duration
+	45, // 31: orcher.host.v1.HostOptions.shutdown_grace:type_name -> google.protobuf.Duration
+	48, // 32: orcher.host.v1.HostOptions.step_ids:type_name -> orcher.kernel.v1.StepIdScheme
 	29, // 33: orcher.host.v1.HostOptions.work_budget:type_name -> orcher.host.v1.WorkBudget
 	30, // 34: orcher.host.v1.HostOptions.pressure_limits:type_name -> orcher.host.v1.PressureLimits
 	2,  // 35: orcher.host.v1.HostOptions.transport:type_name -> orcher.host.v1.Transport
 	0,  // 36: orcher.host.v1.ActorHandler.mode:type_name -> orcher.host.v1.ActorMode
-	40, // 37: orcher.host.v1.PressureLimits.max_loop_delay:type_name -> google.protobuf.Duration
+	45, // 37: orcher.host.v1.PressureLimits.max_loop_delay:type_name -> google.protobuf.Duration
 	3,  // 38: orcher.host.v1.LogRecord.level:type_name -> orcher.host.v1.LogLevel
-	37, // 39: orcher.host.v1.LogRecord.fields:type_name -> orcher.host.v1.LogRecord.FieldsEntry
-	44, // 40: orcher.host.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
+	40, // 39: orcher.host.v1.LogRecord.fields:type_name -> orcher.host.v1.LogRecord.FieldsEntry
+	49, // 40: orcher.host.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
 	33, // 41: orcher.host.v1.ReplayCheck.violations:type_name -> orcher.host.v1.ReplayViolation
-	39, // 42: orcher.host.v1.TaskAssignment.HeadersEntry.value:type_name -> orcher.kernel.v1.Payload
-	43, // [43:43] is the sub-list for method output_type
-	43, // [43:43] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	41, // 42: orcher.host.v1.WireMetrics.methods:type_name -> orcher.host.v1.WireMetrics.MethodsEntry
+	36, // 43: orcher.host.v1.WireMetrics.work:type_name -> orcher.host.v1.WorkMetrics
+	42, // 44: orcher.host.v1.MethodMetrics.status_errors:type_name -> orcher.host.v1.MethodMetrics.StatusErrorsEntry
+	44, // 45: orcher.host.v1.TaskAssignment.HeadersEntry.value:type_name -> orcher.kernel.v1.Payload
+	35, // 46: orcher.host.v1.WireMetrics.MethodsEntry.value:type_name -> orcher.host.v1.MethodMetrics
+	47, // [47:47] is the sub-list for method output_type
+	47, // [47:47] is the sub-list for method input_type
+	47, // [47:47] is the sub-list for extension type_name
+	47, // [47:47] is the sub-list for extension extendee
+	0,  // [0:47] is the sub-list for field type_name
 }
 
 func init() { file_host_proto_init() }
@@ -3051,7 +3386,7 @@ func file_host_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_host_proto_rawDesc), len(file_host_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   34,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

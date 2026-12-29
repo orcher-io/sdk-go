@@ -432,6 +432,8 @@ type Worker struct {
 	instances []any
 	running   bool
 
+	wire wireReader
+
 	stopOnce sync.Once
 	stopping chan struct{}
 	stopped  chan struct{}
@@ -516,6 +518,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 		return coreFailure(err)
 	}
+	w.wire.start(running)
 	actorNames := make([]string, len(w.actors))
 	for i, d := range w.actors {
 		actorNames[i] = d.name
@@ -619,6 +622,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		handlers.Wait()
 		tasks.watches.Wait()
 		workflows.DropAll()
+		w.wire.stop()
 		running.Free()
 		close(settled)
 	}()
