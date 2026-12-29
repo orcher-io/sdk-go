@@ -160,6 +160,9 @@ type taskAttempt struct {
 	usage         host.TaskUsage
 	usageErr      error
 	rateLimitUsed uint64
+
+	// failureLogged says that the logging interceptor has logged the failure.
+	failureLogged bool
 }
 
 // WorkflowID is the id of the workflow that called the task.
@@ -437,6 +440,10 @@ func (r *tasksRunner) run(ctx context.Context, assignment *host.TaskAssignment) 
 		failure.NonRetryable = true
 	case errors.Is(taskCtx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded):
 		failure.Code = kernel.FailureCode_FAILURE_CODE_TIMED_OUT
+	}
+	// A panic was logged with its stack.
+	if _, panicked := errors.AsType[*runtime.Panicked](err); !panicked && !attempt.failureLogged && !taskCtx.IsCancelled() {
+		attempt.log.Warn("task failed", "error", err)
 	}
 	outcome.RateLimitedFor = rateLimitedFor(err)
 	outcome.Result = &host.TaskOutcome_Failure{Failure: failure}
