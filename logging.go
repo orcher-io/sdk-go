@@ -61,6 +61,7 @@ func NewLoggingInterceptor(options LoggingOptions) Interceptor {
 			l.started(input)
 			result, err := next(ctx, input)
 			l.ended(time.Since(started), result, err, err != nil && ctx.IsCancelled())
+			ctx.attempt.failureLogged = err != nil
 			return result, err
 		},
 		Operation: func(ctx SharedActorContext, input any, next OperationNext) (any, error) {
