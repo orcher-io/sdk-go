@@ -514,7 +514,11 @@ run that could not go on with the new code.
 
 <br />
 
-### <img height="16" src="https://octicons-col.vercel.app/tools/38BDF0"> Development
+### <img height="16" src="https://octicons-col.vercel.app/heart/38BDF0"> Contributing
 
-See [Contributing](CONTRIBUTING.md) for how to build the test library, run
-the checks and keep the examples in this guide up to date.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for how to build, test and propose a change.
+
+### <img height="16" src="https://octicons-col.vercel.app/law/38BDF0"> License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
