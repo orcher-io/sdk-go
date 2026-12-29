@@ -12,6 +12,7 @@ gofmt -l .
 go mod tidy -diff
 go vet ./...
 go test -race ./...
+go -C orcherotel test -race ./...
 ```
 
 - Cargo builds a small library with extra calls for the Go tests in
@@ -46,6 +47,9 @@ cargo clippy --manifest-path internal/core/testlib/Cargo.toml --release --all-ta
 
 - The root package defines the public API. [orchertest](orchertest) lets
   applications test workflows in memory.
+- [orcherotel](orcherotel) traces and measures a worker with OpenTelemetry. It
+  is a Go module of its own, with its own version, so that programs without
+  OpenTelemetry do not download it.
 - [internal/runtime](internal/runtime) runs workflows. [internal/core](internal/core)
   loads and calls the native library.
 - [examples](examples) contains the quick start and the README guide.

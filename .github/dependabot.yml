@@ -16,7 +16,7 @@ updates:
 
   # Security updates only: a limit of 0 turns the routine ones off.
   - package-ecosystem: gomod
-    directory: /
+    directories: [/, /orcherotel]
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
