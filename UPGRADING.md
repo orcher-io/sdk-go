@@ -32,6 +32,9 @@ A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and
 `ORCHER_MAX_LIVE_RUNS`. Settings in code win. If your environment already has
 one of these for something else, set that value in code.
 
+Code cannot say "no API key" while `ORCHER_API_KEY` is set: an empty key counts as
+not given. A program that must send none leaves the variable unset.
+
 ## 0.2.1
 
 On engine 0.7.21 and later, 0.2.0 delivered only the first event that a run
