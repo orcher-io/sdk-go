@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/orcher-io/sdk-go-native/darwin_amd64 v0.30.1
-	github.com/orcher-io/sdk-go-native/darwin_arm64 v0.30.0
+	github.com/orcher-io/sdk-go-native/darwin_arm64 v0.30.1
 	github.com/orcher-io/sdk-go-native/linux_amd64 v0.30.1
 	github.com/orcher-io/sdk-go-native/linux_arm64 v0.30.1
 	github.com/orcher-io/sdk-go-native/linux_musl_amd64 v0.30.1
