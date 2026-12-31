@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.3](https://github.com/orcher-io/sdk-go/compare/v0.2.2...v0.2.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **worker:** log why a task attempt failed ([#46](https://github.com/orcher-io/sdk-go/issues/46)) ([1dfc6a7](https://github.com/orcher-io/sdk-go/commit/1dfc6a7445d46262c4134aaef8c11f3faf00826c))
+
+## [0.2.2](https://github.com/orcher-io/sdk-go/compare/v0.2.1...v0.2.2) (2026-12-29)
+
+
+### Features
+
+* **deps:** move to sdk-core 0.30.0 ([#45](https://github.com/orcher-io/sdk-go/issues/45)) ([b53da49](https://github.com/orcher-io/sdk-go/commit/b53da49d84e99c561fb20897f9d732f9bcf9c5d9))
+* **orcherotel:** trace and measure workers with OpenTelemetry ([#42](https://github.com/orcher-io/sdk-go/issues/42)) ([e278cad](https://github.com/orcher-io/sdk-go/commit/e278cade1f58eff225b6ac45842aa7bb6c4ef703))
+* **worker:** add a ready-made logging interceptor ([#41](https://github.com/orcher-io/sdk-go/issues/41)) ([643a197](https://github.com/orcher-io/sdk-go/commit/643a197eebabdf20ae8c05ddf944943664e47ffc))
+* **worker:** let a worker choose the stream transport ([#37](https://github.com/orcher-io/sdk-go/issues/37)) ([533ffce](https://github.com/orcher-io/sdk-go/commit/533ffcefb02f2d0f76aa99b23de19c395e1fd38d))
+
+
+### Documentation
+
+* add the license to the contributor guide and the README ([#40](https://github.com/orcher-io/sdk-go/issues/40)) ([eae5471](https://github.com/orcher-io/sdk-go/commit/eae5471e70b4de48b2bdfcc5f82de405da9cc36b))
+* guide contributors through building and testing the Go SDK ([#33](https://github.com/orcher-io/sdk-go/issues/33)) ([9ea7b14](https://github.com/orcher-io/sdk-go/commit/9ea7b141c6c395b1f1016415e79900b942fcae0c))
+
 ## [0.2.1](https://github.com/orcher-io/sdk-go/compare/v0.2.0...v0.2.1) (2026-12-28)
 
 

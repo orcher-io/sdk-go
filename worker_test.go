@@ -1,6 +1,7 @@
 package orcher
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -174,6 +175,41 @@ func TestHowATaskFails(t *testing.T) {
 		return empty{}, nil
 	}), &host.TaskAssignment{}).GetFailure(); !strings.Contains(f.GetMessage(), "runtime.Goexit") {
 		t.Errorf("a task whose goroutine ended: %v", f)
+	}
+}
+
+func TestAFailedTaskIsLoggedOnce(t *testing.T) {
+	logged := func(err func(TaskContext) error, stop bool, interceptors ...Interceptor) string {
+		var out bytes.Buffer
+		d := Task("charge", func(ctx TaskContext, _ empty) (empty, error) { return empty{}, err(ctx) }).taskDefinition()
+		h := &fakeHost{stop: make(chan bool, 1)}
+		h.stop <- stop
+		runner := &tasksRunner{
+			tasks: map[string]*taskDefinition{d.name: d}, host: h,
+			log:    slog.New(slog.NewTextHandler(&out, nil)),
+			within: arounds(interceptors, Interceptor.aroundTask),
+		}
+		runner.run(t.Context(), &host.TaskAssignment{TaskType: d.name, TaskId: "t-1", Attempt: 2, Run: &kernel.RunRef{WorkflowId: "order-7", RunId: "r-1"}})
+		runner.watches.Wait()
+		return out.String()
+	}
+	declined := func(TaskContext) error { return errors.New("card declined") }
+	if got := logged(declined, false); strings.Count(got, "\n") != 1 ||
+		!strings.Contains(got, `level=WARN msg="task failed" task=charge task_id=t-1 workflow_id=order-7 run_id=r-1 attempt=2 error="card declined"`) {
+		t.Errorf("a failure: got %q", got)
+	}
+	if got := logged(func(TaskContext) error { return nil }, false); got != "" {
+		t.Errorf("a success: got %q", got)
+	}
+	if got := logged(func(ctx TaskContext) error { <-ctx.Done(); return ctx.Err() }, true); got != "" {
+		t.Errorf("a cancelled task: got %q", got)
+	}
+	if got := logged(func(TaskContext) error { panic("oh no") }, false); strings.Count(got, "\n") != 1 || !strings.Contains(got, "task panicked") {
+		t.Errorf("a panic: got %q", got)
+	}
+	logging := NewLoggingInterceptor(LoggingOptions{})
+	if got := logged(declined, false, logging); strings.Count(got, "card declined") != 1 {
+		t.Errorf("with the logging interceptor: got %q", got)
 	}
 }
 

@@ -897,9 +897,9 @@ dependencies = [
 
 [[package]]
 name = "orcher-sdk-core"
-version = "0.30.0"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee3f4911304cc583cee0e2878635d8e1b91a68549aa1854ea75d2ced27cde86f"
+checksum = "213527b2341d79273b624193a9359b2dd9cc9a8fa490810acfb27aa4b9b719c8"
 dependencies = [
  "aes-gcm",
  "anyhow",
