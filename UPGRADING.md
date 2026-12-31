@@ -27,6 +27,23 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 
 ## 0.2.4
 
+### Settings from the environment
+
+A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and
+`ORCHER_API_KEY` for what the code does not set, and a worker also reads
+`ORCHER_MAX_LIVE_RUNS`. Settings in code win. If your environment already has
+one of these for something else, set that value in code.
+
+- An empty `APIKey` means the variable's. To send no key while `ORCHER_API_KEY` is
+  set, for example to a second engine, use `NoAPIKey` on `ClientConfig` and on
+  the worker's builder.
+- A key is sent to another machine only over https. A program that has
+  `ORCHER_API_KEY` set, ignored until now, and uses an `http://` address of
+  another machine therefore refuses to connect. Use https, or set
+  `ORCHER_ALLOW_PLAINTEXT_CREDENTIALS=true`.
+
+### Work comes over a stream
+
 A worker now gets its work over one stream instead of by polling, with an
 engine that serves the stream. With any other engine it polls, as before. To
 keep polling, set it on the worker:

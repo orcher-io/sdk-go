@@ -17,18 +17,24 @@ import (
 	"github.com/orcher-io/sdk-go/internal/runtime"
 )
 
-// ClientConfig says where the engine is, and how to reach it.
+// ClientConfig says where the engine is, and how to reach it. A ServerURL,
+// Namespace or APIKey that is left empty comes from the environment.
 type ClientConfig struct {
-	// ServerURL is where the engine is. The default is
-	// http://localhost:50051.
+	// ServerURL is where the engine is. The default is the environment
+	// variable ORCHER_SERVER_URL, or else http://localhost:50051.
 	ServerURL string
-	// Namespace is the namespace the client works in. The default is
-	// "default".
+	// Namespace is the namespace the client works in. The default is the
+	// environment variable ORCHER_NAMESPACE, or else "default".
 	Namespace string
-	// APIKey is sent with every call. To another machine it is sent only over
+	// APIKey is sent with every call. The default is the environment variable
+	// ORCHER_API_KEY, or else none. To another machine it is sent only over
 	// https, unless the environment variable ORCHER_ALLOW_PLAINTEXT_CREDENTIALS
 	// is true when the program starts.
 	APIKey string
+	// NoAPIKey sends no key, also when ORCHER_API_KEY is set. A program that
+	// uses a second engine needs it, to keep the first one's key from that
+	// engine. It can't be set together with APIKey.
+	NoAPIKey bool
 	// OrganizationID names the organization, for an engine that serves
 	// several.
 	OrganizationID string
@@ -42,6 +48,17 @@ type ClientConfig struct {
 	ConnectionTimeout time.Duration
 }
 
+func (c ClientConfig) connection() *host.ConnectOptions {
+	return &host.ConnectOptions{
+		Url:            orServerURL(c.ServerURL),
+		Namespace:      orNamespace(c.Namespace),
+		ApiKey:         apiKey(c.APIKey, c.NoAPIKey),
+		OrganizationId: c.OrganizationID,
+		Tls:            c.TLS.options(),
+		ConnectTimeout: runtime.OptionalDuration(c.ConnectionTimeout),
+	}
+}
+
 // Client starts workflows and works with them. It is safe for use by several
 // goroutines, and one is enough for a program.
 type Client struct{ connection *core.Client }
@@ -51,6 +68,9 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if config.NoAPIKey && config.APIKey != "" {
+		return nil, errors.New("orcher: ClientConfig has both an APIKey and NoAPIKey")
+	}
 	seal, err := payloadSeal(config.Encryption, config.Compression)
 	if err != nil {
 		return nil, fmt.Errorf("orcher: %w", err)
@@ -59,15 +79,9 @@ func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	options, err := proto.Marshal(&host.ConnectOptions{
-		Url:            orDefault(config.ServerURL, defaultServerURL),
-		Namespace:      orDefault(config.Namespace, defaultNamespace),
-		ApiKey:         config.APIKey,
-		OrganizationId: config.OrganizationID,
-		Tls:            config.TLS.options(),
-		PayloadSeal:    seal,
-		ConnectTimeout: runtime.OptionalDuration(config.ConnectionTimeout),
-	})
+	connect := config.connection()
+	connect.PayloadSeal = seal
+	options, err := proto.Marshal(connect)
 	if err != nil {
 		return nil, err
 	}

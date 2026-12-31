@@ -80,8 +80,6 @@ var ConfirmOrder = orcher.Workflow("confirm-order",
 ```go
 func runWorker(ctx context.Context) error {
 	worker, err := orcher.NewWorkerBuilder().
-		ServerURL("http://localhost:50051").
-		Namespace("default").
 		TaskQueue("orders").
 		Build(ctx)
 	if err != nil {
@@ -95,7 +93,7 @@ Start it from any process and wait for the result:
 
 ```go
 func confirm(ctx context.Context) (string, error) {
-	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: "http://localhost:50051"})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{})
 	if err != nil {
 		return "", err
 	}
@@ -107,6 +105,19 @@ func confirm(ctx context.Context) (string, error) {
 	return handle.Result(ctx) // a string, as ConfirmOrder returns
 }
 ```
+
+Both use the engine at `http://localhost:50051`. To point them at another one,
+set these in the environment, or give the same settings in code, which wins:
+
+| Variable | Default |
+| --- | --- |
+| `ORCHER_SERVER_URL` | `http://localhost:50051` |
+| `ORCHER_NAMESPACE` | `default` |
+| `ORCHER_API_KEY` | none |
+| `ORCHER_MAX_LIVE_RUNS`, for workers | `0` |
+| `ORCHER_VERSION_ID`, for workers | none |
+
+To send no key to an engine while `ORCHER_API_KEY` is set, use `NoAPIKey`.
 
 The compiler checks what a task or workflow is given and what it returns. A
 package that nothing else imports is not part of a Go program, so import it for

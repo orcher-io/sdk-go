@@ -28,8 +28,6 @@ var ConfirmOrder = orcher.Workflow("confirm-order",
 
 func runWorker(ctx context.Context) error {
 	worker, err := orcher.NewWorkerBuilder().
-		ServerURL("http://localhost:50051").
-		Namespace("default").
 		TaskQueue("orders").
 		Build(ctx)
 	if err != nil {
@@ -39,7 +37,7 @@ func runWorker(ctx context.Context) error {
 }
 
 func confirm(ctx context.Context) (string, error) {
-	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: "http://localhost:50051"})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{})
 	if err != nil {
 		return "", err
 	}
