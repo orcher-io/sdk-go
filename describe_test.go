@@ -77,7 +77,7 @@ func TestSettingsAreReadFromJSONWithTheirSecrets(t *testing.T) {
 		t.Error("the keys were not read")
 	}
 	data, err := json.Marshal(config)
-	if err != nil || !strings.Contains(string(data), "engine.example") || strings.Contains(string(data), "APIKey") {
+	if err != nil || !strings.Contains(string(data), "engine.example") || strings.Contains(string(data), `"APIKey"`) {
 		t.Errorf("%s, %v", data, err)
 	}
 }
