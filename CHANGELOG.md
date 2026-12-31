@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/orcher-io/sdk-go/compare/v0.2.2...v0.2.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **worker:** log why a task attempt failed ([#46](https://github.com/orcher-io/sdk-go/issues/46)) ([1dfc6a7](https://github.com/orcher-io/sdk-go/commit/1dfc6a7445d46262c4134aaef8c11f3faf00826c))
+
 ## [0.2.2](https://github.com/orcher-io/sdk-go/compare/v0.2.1...v0.2.2) (2026-12-29)
 
 
