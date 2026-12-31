@@ -18,7 +18,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/orcher-io/sdk-go-native/darwin_amd64 v0.30.1 // indirect
-	github.com/orcher-io/sdk-go-native/darwin_arm64 v0.30.0 // indirect
+	github.com/orcher-io/sdk-go-native/darwin_arm64 v0.30.1 // indirect
 	github.com/orcher-io/sdk-go-native/linux_amd64 v0.30.1 // indirect
 	github.com/orcher-io/sdk-go-native/linux_arm64 v0.30.1 // indirect
 	github.com/orcher-io/sdk-go-native/linux_musl_amd64 v0.30.1 // indirect
