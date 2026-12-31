@@ -38,6 +38,10 @@ orcher.NewWorkerBuilder().Transport(orcher.TransportPoll)
 `WorkflowPollerCount`, `TaskPollerCount` and `ActorPollerCount` count only when
 the worker polls. `TransportStream` is now the zero value of `Transport`.
 
+After an engine upgrade that turns the stream on, a worker that is already
+running can take five to six minutes to move to it. Restart the worker to move
+it at once.
+
 ## 0.2.1
 
 On engine 0.7.21 and later, 0.2.0 delivered only the first event that a run
