@@ -103,6 +103,7 @@ func NewWorkerBuilder() *WorkerBuilder {
 			MaxConcurrentActorOperations: defaultConcurrency,
 			MaxSessions:                  defaultMaxSessions,
 			ShutdownGrace:                durationpb.New(defaultGraceTime),
+			Transport:                    host.Transport_TRANSPORT_STREAM,
 		},
 	}
 }
@@ -208,22 +209,22 @@ func (b *WorkerBuilder) MaxSessions(n int) *WorkerBuilder {
 	return b
 }
 
-// WorkflowPollerCount is how many requests for workflows are open at once. The
-// default is 4.
+// WorkflowPollerCount is how many requests for workflows are open at once when
+// the worker polls. The default is 4.
 func (b *WorkerBuilder) WorkflowPollerCount(n int) *WorkerBuilder {
 	b.options.WorkflowPollers = b.count("WorkflowPollerCount", n, 1)
 	return b
 }
 
-// TaskPollerCount is how many requests for tasks are open at once. The default
-// is 4.
+// TaskPollerCount is how many requests for tasks are open at once when the
+// worker polls. The default is 4.
 func (b *WorkerBuilder) TaskPollerCount(n int) *WorkerBuilder {
 	b.options.TaskPollers = b.count("TaskPollerCount", n, 1)
 	return b
 }
 
 // ActorPollerCount is how many requests for operations on actors are open at
-// once. The default is 4.
+// once when the worker polls. The default is 4.
 func (b *WorkerBuilder) ActorPollerCount(n int) *WorkerBuilder {
 	b.options.ActorPollers = b.count("ActorPollerCount", n, 1)
 	return b
@@ -239,20 +240,21 @@ func (b *WorkerBuilder) MaxLiveRuns(n int) *WorkerBuilder {
 }
 
 // Transport is how a worker gets its work from the engine. The zero value is
-// TransportPoll.
+// TransportStream.
 type Transport int
 
 const (
-	// TransportPoll asks the engine for work, with several requests held open
-	// at once. It is the default.
-	TransportPoll Transport = iota
 	// TransportStream holds one stream open, on which the engine sends work as
 	// the worker has room for it, and the worker its results and heartbeats.
-	// With an engine that does not serve the stream, the worker polls.
-	TransportStream
+	// With an engine that does not serve the stream, the worker polls. It is
+	// the default.
+	TransportStream Transport = iota
+	// TransportPoll asks the engine for work, with several requests held open
+	// at once.
+	TransportPoll
 )
 
-// Transport is how the worker gets its work. The default is TransportPoll.
+// Transport is how the worker gets its work. The default is TransportStream.
 func (b *WorkerBuilder) Transport(transport Transport) *WorkerBuilder {
 	switch transport {
 	case TransportPoll:

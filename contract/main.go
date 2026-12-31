@@ -40,7 +40,9 @@ func serve(ctx context.Context) error {
 		builder.Workflows(cancelQueuedTask)
 	}
 	switch transport := os.Getenv("ORCHER_CONTRACT_TRANSPORT"); transport {
-	case "", "poll":
+	case "":
+	case "poll":
+		builder.Transport(orcher.TransportPoll)
 	case "stream":
 		builder.Transport(orcher.TransportStream)
 	default:

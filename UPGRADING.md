@@ -25,6 +25,19 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
+## 0.2.4
+
+A worker now gets its work over one stream instead of by polling, with an
+engine that serves the stream. With any other engine it polls, as before. To
+keep polling, set it on the worker:
+
+```go
+orcher.NewWorkerBuilder().Transport(orcher.TransportPoll)
+```
+
+`WorkflowPollerCount`, `TaskPollerCount` and `ActorPollerCount` count only when
+the worker polls. `TransportStream` is now the zero value of `Transport`.
+
 ## 0.2.1
 
 On engine 0.7.21 and later, 0.2.0 delivered only the first event that a run
