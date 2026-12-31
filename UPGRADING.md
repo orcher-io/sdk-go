@@ -32,8 +32,13 @@ A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and
 `ORCHER_MAX_LIVE_RUNS`. Settings in code win. If your environment already has
 one of these for something else, set that value in code.
 
-Code cannot say "no API key" while `ORCHER_API_KEY` is set: an empty key counts as
-not given. A program that must send none leaves the variable unset.
+- An empty `APIKey` means the variable's. To send no key while `ORCHER_API_KEY` is
+  set, for example to a second engine, use `NoAPIKey` on `ClientConfig` and on
+  the worker's builder.
+- A key is sent to another machine only over https. A program that has
+  `ORCHER_API_KEY` set, ignored until now, and uses an `http://` address of
+  another machine therefore refuses to connect. Use https, or set
+  `ORCHER_ALLOW_PLAINTEXT_CREDENTIALS=true`.
 
 ## 0.2.1
 

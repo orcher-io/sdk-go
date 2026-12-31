@@ -29,7 +29,14 @@ func orNamespace(namespace string) string {
 	return cmp.Or(namespace, fromEnvironment(namespaceVariable), defaultNamespace)
 }
 
-func orAPIKey(key string) string { return cmp.Or(key, fromEnvironment(apiKeyVariable)) }
+// apiKey is the key to send. Where none is wanted, that also goes for the
+// environment's.
+func apiKey(key string, none bool) string {
+	if none {
+		return ""
+	}
+	return cmp.Or(key, fromEnvironment(apiKeyVariable))
+}
 
 // environmentLiveRuns is ORCHER_MAX_LIVE_RUNS, or 0 when it is not set.
 func environmentLiveRuns() (uint32, error) {

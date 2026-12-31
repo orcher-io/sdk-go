@@ -18,7 +18,7 @@ func given[T ~string | ~[]byte](secret T) string {
 // Encryption.
 func (c ClientConfig) String() string {
 	return fmt.Sprintf("ClientConfig(server %q, namespace %q, API key %s, organization %q, TLS %v, encryption %v, compression %d, connection timeout %s)",
-		orServerURL(c.ServerURL), orNamespace(c.Namespace), given(orAPIKey(c.APIKey)), c.OrganizationID,
+		orServerURL(c.ServerURL), orNamespace(c.Namespace), given(apiKey(c.APIKey, c.NoAPIKey)), c.OrganizationID,
 		c.TLS, c.Encryption, c.Compression, c.ConnectionTimeout)
 }
 

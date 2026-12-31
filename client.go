@@ -31,6 +31,10 @@ type ClientConfig struct {
 	// https, unless the environment variable ORCHER_ALLOW_PLAINTEXT_CREDENTIALS
 	// is true when the program starts.
 	APIKey string
+	// NoAPIKey sends no key, also when ORCHER_API_KEY is set. A program that
+	// uses a second engine needs it, to keep the first one's key from that
+	// engine. It can't be set together with APIKey.
+	NoAPIKey bool
 	// OrganizationID names the organization, for an engine that serves
 	// several.
 	OrganizationID string
@@ -48,7 +52,7 @@ func (c ClientConfig) connection() *host.ConnectOptions {
 	return &host.ConnectOptions{
 		Url:            orServerURL(c.ServerURL),
 		Namespace:      orNamespace(c.Namespace),
-		ApiKey:         orAPIKey(c.APIKey),
+		ApiKey:         apiKey(c.APIKey, c.NoAPIKey),
 		OrganizationId: c.OrganizationID,
 		Tls:            c.TLS.options(),
 		ConnectTimeout: runtime.OptionalDuration(c.ConnectionTimeout),
@@ -63,6 +67,9 @@ type Client struct{ connection *core.Client }
 func NewClient(ctx context.Context, config ClientConfig) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if config.NoAPIKey && config.APIKey != "" {
+		return nil, errors.New("orcher: ClientConfig has both an APIKey and NoAPIKey")
 	}
 	seal, err := payloadSeal(config.Encryption, config.Compression)
 	if err != nil {

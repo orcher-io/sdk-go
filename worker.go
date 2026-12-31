@@ -71,6 +71,7 @@ type WorkerBuilder struct {
 	// liveRunsProblem is what is wrong with ORCHER_MAX_LIVE_RUNS, for as long
 	// as the code gives no number itself.
 	liveRunsProblem error
+	noAPIKey        bool
 
 	plugins      map[string]bool
 	pluginTasks  []*taskDefinition
@@ -100,7 +101,7 @@ func NewWorkerBuilder() *WorkerBuilder {
 		logger:          slog.Default(),
 		liveRunsProblem: problem,
 		options: &host.HostOptions{
-			Connection:                   &host.ConnectOptions{Url: orServerURL(""), Namespace: orNamespace(""), ApiKey: orAPIKey("")},
+			Connection:                   &host.ConnectOptions{Url: orServerURL(""), Namespace: orNamespace(""), ApiKey: apiKey("", false)},
 			VersionId:                    fromEnvironment(versionIDVariable),
 			MaxLiveRuns:                  liveRuns,
 			MaxConcurrentWorkflows:       defaultConcurrency,
@@ -140,7 +141,18 @@ func (b *WorkerBuilder) TaskQueue(queue string) *WorkerBuilder {
 // https, unless the environment variable ORCHER_ALLOW_PLAINTEXT_CREDENTIALS is
 // true when the program starts.
 func (b *WorkerBuilder) APIKey(key string) *WorkerBuilder {
-	b.options.Connection.ApiKey = orAPIKey(key)
+	if key != "" {
+		b.noAPIKey = false
+	}
+	b.options.Connection.ApiKey = apiKey(key, b.noAPIKey)
+	return b
+}
+
+// NoAPIKey sends no key, also when ORCHER_API_KEY is set. A program that uses a
+// second engine needs it, to keep the first one's key from that engine.
+func (b *WorkerBuilder) NoAPIKey() *WorkerBuilder {
+	b.noAPIKey = true
+	b.options.Connection.ApiKey = ""
 	return b
 }
 

@@ -117,6 +117,8 @@ set these in the environment, or give the same settings in code, which wins:
 | `ORCHER_MAX_LIVE_RUNS`, for workers | `0` |
 | `ORCHER_VERSION_ID`, for workers | none |
 
+To send no key to an engine while `ORCHER_API_KEY` is set, use `NoAPIKey`.
+
 The compiler checks what a task or workflow is given and what it returns. A
 package that nothing else imports is not part of a Go program, so import it for
 its definitions with `import _ "shop/orders"`.

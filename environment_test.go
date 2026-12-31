@@ -82,3 +82,36 @@ func TestANumberOfLiveRunsThatIsNoneIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestNoAPIKeyIsNotTheEnvironments(t *testing.T) {
+	setEnvironment(t, map[string]string{apiKeyVariable: "first-engines"})
+
+	config := ClientConfig{NoAPIKey: true}
+	if key := config.connection().GetApiKey(); key != "" {
+		t.Errorf("the client sends %q", key)
+	}
+	if s := config.String(); !strings.Contains(s, "API key none") {
+		t.Errorf("described as %s", s)
+	}
+	config.APIKey = "in-code"
+	if _, err := NewClient(t.Context(), config); err == nil || !strings.Contains(err.Error(), "NoAPIKey") {
+		t.Errorf("with a key and NoAPIKey: %v", err)
+	}
+
+	for name, test := range map[string]struct {
+		builder *WorkerBuilder
+		want    string
+	}{
+		"NoAPIKey":                        {NewWorkerBuilder().NoAPIKey(), ""},
+		"NoAPIKey after a key":            {NewWorkerBuilder().APIKey("in-code").NoAPIKey(), ""},
+		"NoAPIKey and then an empty key":  {NewWorkerBuilder().NoAPIKey().APIKey(""), ""},
+		"NoAPIKey and then a key in code": {NewWorkerBuilder().NoAPIKey().APIKey("in-code"), "in-code"},
+	} {
+		if key := test.builder.options.GetConnection().GetApiKey(); key != test.want {
+			t.Errorf("%s: the worker sends %q, want %q", name, key, test.want)
+		}
+	}
+	if s := NewWorkerBuilder().NoAPIKey().String(); !strings.Contains(s, "API key none") {
+		t.Errorf("described as %s", s)
+	}
+}
