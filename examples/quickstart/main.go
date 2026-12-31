@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 
 	orcher "github.com/orcher-io/sdk-go"
 )
@@ -71,20 +70,16 @@ var ProcessOrder = orcher.Workflow("process_order",
 	})
 
 func main() {
-	if err := run(context.Background(), os.Getenv("ORCHER_SERVER_URL")); err != nil {
+	if err := run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, serverURL string) error {
+func run(ctx context.Context) error {
 	const namespace, queue = "examples", "quickstart"
 
 	// It runs every workflow and task defined above: they register themselves.
-	builder := orcher.NewWorkerBuilder().Namespace(namespace).TaskQueue(queue)
-	if serverURL != "" {
-		builder.ServerURL(serverURL)
-	}
-	worker, err := builder.Build(ctx)
+	worker, err := orcher.NewWorkerBuilder().Namespace(namespace).TaskQueue(queue).Build(ctx)
 	if err != nil {
 		return err
 	}
@@ -97,7 +92,7 @@ func run(ctx context.Context, serverURL string) error {
 		stopped <- worker.Run(working)
 	}()
 
-	client, err := orcher.NewClient(ctx, orcher.ClientConfig{ServerURL: serverURL, Namespace: namespace})
+	client, err := orcher.NewClient(ctx, orcher.ClientConfig{Namespace: namespace})
 	if err != nil {
 		return err
 	}
