@@ -3,7 +3,7 @@ module github.com/orcher-io/sdk-go/orcherotel
 go 1.27
 
 require (
-	github.com/orcher-io/sdk-go v0.2.2
+	github.com/orcher-io/sdk-go v0.2.4
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
