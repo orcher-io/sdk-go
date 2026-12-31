@@ -245,6 +245,10 @@ func ask(ctx context.Context, client *orcher.Client) error {
 }
 ```
 
+`handle.UpdateWithOptions` takes an `UpdateID`. A second call under the same ID
+joins the update while it still waits for its answer. After that, asking again
+under the ID can run the handler again.
+
 A workflow whose answers need its own variables registers them itself, with
 `ctx.RegisterQueryHandler` and `ctx.RegisterUpdateHandler`.
 
