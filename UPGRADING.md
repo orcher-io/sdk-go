@@ -25,6 +25,13 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
+## 0.2.4
+
+A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and
+`ORCHER_API_KEY` for what the code does not set, and a worker also reads
+`ORCHER_MAX_LIVE_RUNS`. Settings in code win. If your environment already has
+one of these for something else, set that value in code.
+
 ## 0.2.1
 
 On engine 0.7.21 and later, 0.2.0 delivered only the first event that a run

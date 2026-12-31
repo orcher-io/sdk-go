@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +68,10 @@ type WorkerBuilder struct {
 	actors    []*ActorDef
 	limited   bool
 
+	// liveRunsProblem is what is wrong with ORCHER_MAX_LIVE_RUNS, for as long
+	// as the code gives no number itself.
+	liveRunsProblem error
+
 	plugins      map[string]bool
 	pluginTasks  []*taskDefinition
 	interceptors []Interceptor
@@ -83,18 +85,24 @@ type WorkerBuilder struct {
 // defines:
 //
 //	worker, err := orcher.NewWorkerBuilder().
-//		ServerURL("http://localhost:50051").
 //		TaskQueue("orders").
 //		Build(ctx)
+//
+// What the code does not set comes from the environment variables
+// ORCHER_SERVER_URL, ORCHER_NAMESPACE, ORCHER_API_KEY, ORCHER_MAX_LIVE_RUNS and
+// ORCHER_VERSION_ID, and then from the defaults.
 //
 // A package that nothing else in the program imports is not part of it. Import
 // it for its definitions alone with import _ "shop/orders".
 func NewWorkerBuilder() *WorkerBuilder {
+	liveRuns, problem := environmentLiveRuns()
 	return &WorkerBuilder{
-		logger: slog.Default(),
+		logger:          slog.Default(),
+		liveRunsProblem: problem,
 		options: &host.HostOptions{
-			Connection:                   &host.ConnectOptions{Url: defaultServerURL, Namespace: defaultNamespace},
-			VersionId:                    strings.TrimSpace(os.Getenv("ORCHER_VERSION_ID")),
+			Connection:                   &host.ConnectOptions{Url: orServerURL(""), Namespace: orNamespace(""), ApiKey: orAPIKey("")},
+			VersionId:                    fromEnvironment(versionIDVariable),
+			MaxLiveRuns:                  liveRuns,
 			MaxConcurrentWorkflows:       defaultConcurrency,
 			MaxConcurrentTasks:           defaultConcurrency,
 			WorkflowPollers:              defaultPollers,
@@ -107,15 +115,17 @@ func NewWorkerBuilder() *WorkerBuilder {
 	}
 }
 
-// ServerURL is where the engine is. The default is http://localhost:50051.
+// ServerURL is where the engine is. The default is the environment variable
+// ORCHER_SERVER_URL, or else http://localhost:50051.
 func (b *WorkerBuilder) ServerURL(url string) *WorkerBuilder {
-	b.options.Connection.Url = url
+	b.options.Connection.Url = orServerURL(url)
 	return b
 }
 
-// Namespace is the namespace the worker serves. The default is "default".
+// Namespace is the namespace the worker serves. The default is the environment
+// variable ORCHER_NAMESPACE, or else "default".
 func (b *WorkerBuilder) Namespace(namespace string) *WorkerBuilder {
-	b.options.Connection.Namespace = namespace
+	b.options.Connection.Namespace = orNamespace(namespace)
 	return b
 }
 
@@ -125,11 +135,12 @@ func (b *WorkerBuilder) TaskQueue(queue string) *WorkerBuilder {
 	return b
 }
 
-// APIKey is sent with every call to the engine. To another machine it is sent
-// only over https, unless the environment variable
-// ORCHER_ALLOW_PLAINTEXT_CREDENTIALS is true when the program starts.
+// APIKey is sent with every call to the engine. The default is the environment
+// variable ORCHER_API_KEY, or else none. To another machine it is sent only over
+// https, unless the environment variable ORCHER_ALLOW_PLAINTEXT_CREDENTIALS is
+// true when the program starts.
 func (b *WorkerBuilder) APIKey(key string) *WorkerBuilder {
-	b.options.Connection.ApiKey = key
+	b.options.Connection.ApiKey = orAPIKey(key)
 	return b
 }
 
@@ -232,9 +243,10 @@ func (b *WorkerBuilder) ActorPollerCount(n int) *WorkerBuilder {
 // MaxLiveRuns is how many workflow runs keep their code in memory while they
 // wait, so that it goes on from there and is not replayed from the start. It
 // saves work for long runs, at the cost of what the code holds in memory. The
-// default is 0.
+// default is the environment variable ORCHER_MAX_LIVE_RUNS, or else 0.
 func (b *WorkerBuilder) MaxLiveRuns(n int) *WorkerBuilder {
 	b.options.MaxLiveRuns = b.count("MaxLiveRuns", n, 0)
+	b.liveRunsProblem = nil
 	return b
 }
 
@@ -340,6 +352,9 @@ func (b *WorkerBuilder) Build(ctx context.Context) (*Worker, error) {
 	seal, err := payloadSeal(b.encryption, b.compression)
 	if err != nil {
 		problems = append(problems, err)
+	}
+	if b.liveRunsProblem != nil {
+		problems = append(problems, b.liveRunsProblem)
 	}
 	if b.options.TaskQueue == "" {
 		problems = append(problems, errors.New("a worker needs a TaskQueue"))
