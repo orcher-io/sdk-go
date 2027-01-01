@@ -2358,10 +2358,18 @@ func (x *Query) GetArgs() []byte {
 // Update asks a running workflow to change and say how. Answered with the
 // update's value.
 type Update struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workflow      *WorkflowRef           `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
-	UpdateName    string                 `protobuf:"bytes,2,opt,name=update_name,json=updateName,proto3" json:"update_name,omitempty"`
-	Args          []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Workflow   *WorkflowRef           `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	UpdateName string                 `protobuf:"bytes,2,opt,name=update_name,json=updateName,proto3" json:"update_name,omitempty"`
+	Args       []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
+	// The id the update is known by. Empty: sdk-core chooses one for this
+	// call. Either way, sdk-core sends every attempt of the call under that
+	// id. A call under an id that is still waiting for its answer on the
+	// engine joins that update instead of starting a second one. The engine
+	// does not look up an update that was already answered, or whose caller
+	// left: asking again under its id after that can run the update again.
+	// On engines before 0.8.0, only calls that reach the same engine join.
+	UpdateId      string `protobuf:"bytes,4,opt,name=update_id,json=updateId,proto3" json:"update_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2415,6 +2423,13 @@ func (x *Update) GetArgs() []byte {
 		return x.Args
 	}
 	return nil
+}
+
+func (x *Update) GetUpdateId() string {
+	if x != nil {
+		return x.UpdateId
+	}
+	return ""
 }
 
 // Cancel asks a run to cancel. Answered with Done.
@@ -3748,12 +3763,13 @@ const file_client_proto_rawDesc = "" +
 	"\bworkflow\x18\x01 \x01(\v2\x1d.orcher.client.v1.WorkflowRefR\bworkflow\x12\x1d\n" +
 	"\n" +
 	"query_name\x18\x02 \x01(\tR\tqueryName\x12\x12\n" +
-	"\x04args\x18\x03 \x01(\fR\x04args\"x\n" +
+	"\x04args\x18\x03 \x01(\fR\x04args\"\x95\x01\n" +
 	"\x06Update\x129\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x1d.orcher.client.v1.WorkflowRefR\bworkflow\x12\x1f\n" +
 	"\vupdate_name\x18\x02 \x01(\tR\n" +
 	"updateName\x12\x12\n" +
-	"\x04args\x18\x03 \x01(\fR\x04args\"\x87\x01\n" +
+	"\x04args\x18\x03 \x01(\fR\x04args\x12\x1b\n" +
+	"\tupdate_id\x18\x04 \x01(\tR\bupdateId\"\x87\x01\n" +
 	"\x06Cancel\x129\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x1d.orcher.client.v1.WorkflowRefR\bworkflow\x12B\n" +
 	"\x0fcleanup_timeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x0ecleanupTimeout\"^\n" +
