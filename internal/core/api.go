@@ -28,6 +28,7 @@ type API struct {
 	deleteState        func(host uintptr, id uint64, call *byte, length uintptr) int32
 	listStateKeys      func(host uintptr, id uint64, call *byte, length uintptr) int32
 	checkpoint         func(host uintptr, progress *byte, length uintptr, out *buffer) int64
+	wireMetrics        func(host uintptr, out *buffer) int64
 
 	clientConnect func(runtime uintptr, options *byte, length uintptr, client *uintptr, failure *buffer) int64
 	clientFree    func(client uintptr)
@@ -73,6 +74,7 @@ func Open(image []byte) (*API, error) {
 		{"orcher_host_delete_state", &a.deleteState},
 		{"orcher_host_list_state_keys", &a.listStateKeys},
 		{"orcher_host_checkpoint_activation", &a.checkpoint},
+		{"orcher_host_wire_metrics", &a.wireMetrics},
 		{"orcher_client_connect", &a.clientConnect},
 		{"orcher_client_free", &a.clientFree},
 		{"orcher_client_call", &a.clientCall},
@@ -206,6 +208,14 @@ func (h *Host) Checkpoint(progress []byte) error {
 	status := h.api.checkpoint(h.handle, ptr, n, &out)
 	_, err := h.api.answered(status, out)
 	return err
+}
+
+// WireMetrics is what the host's calls to the engine have done so far: an
+// encoded WireMetrics. It does not wait, and answers until the host is freed.
+func (h *Host) WireMetrics() ([]byte, error) {
+	var out buffer
+	status := h.api.wireMetrics(h.handle, &out)
+	return h.api.answered(status, out)
 }
 
 // Shutdown stops claiming work, waits for what is running up to the host's
