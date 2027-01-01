@@ -32,7 +32,7 @@ Updates and actor operations whose own code fails have errors of their own:
 | Call | Before | Now |
 |---|---|---|
 | `WorkflowHandle.Update` whose handler failed | `*ClientError` with `CodeUnknown` | `*UpdateFailedError` |
-| `WorkflowHandle.Update` that the workflow refused | `*ClientError` with `CodeUnknown` | `*UpdateRejectedError`, or `*UpdateFailedError` from an engine that does not tell the two apart |
+| `WorkflowHandle.Update` that the workflow refused | `*ClientError` with `CodeUnknown` | `*UpdateFailedError` with `Rejected` set, if the engine tells the two apart |
 | `ActorRef.Invoke` and `Send` whose code failed | `*ClientError` with `CodeWorkflowExecutionFailed` | `*ActorOperationFailedError` |
 
 Each has the code's own message, and the type of the `ApplicationError` it

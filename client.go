@@ -316,8 +316,7 @@ func (h *WorkflowHandle[O]) Query[A, R any](ctx context.Context, query *QueryDef
 
 // Update asks the workflow to change its state, and returns what its handler
 // returned. It waits until the workflow has made the change. When the handler
-// fails, the error is an UpdateFailedError, and when the workflow refuses the
-// update, an UpdateRejectedError.
+// fails or the workflow refuses the update, the error is an UpdateFailedError.
 func (h *WorkflowHandle[O]) Update[A, R any](ctx context.Context, update *UpdateDef[A, R], args A) (R, error) {
 	name := update.definition.name
 	answer, err := ask[A, R](ctx, h.client, h.workflowID, "update", name, args, func(data []byte) *client.ClientCall {

@@ -13,12 +13,12 @@ func TestFailedUpdatesAndOperationsHaveTheirOwnErrors(t *testing.T) {
 	update := func(code client.ErrorCode) error { return updateFailure(from(code), "order-7", "change-address") }
 	operation := func(code client.ErrorCode) error { return operationFailure(from(code), "Cart", "user-42", "add") }
 
-	rejected, ok := update(client.ErrorCode_ERROR_CODE_UPDATE_REJECTED).(*UpdateRejectedError)
-	if !ok || *rejected != (UpdateRejectedError{"order-7", "change-address", "too late", "Shipped"}) {
+	rejected, ok := update(client.ErrorCode_ERROR_CODE_UPDATE_REJECTED).(*UpdateFailedError)
+	if !ok || *rejected != (UpdateFailedError{"order-7", "change-address", "too late", "Shipped", true}) {
 		t.Errorf("a refused update: %#v", rejected)
 	}
 	failed, ok := update(client.ErrorCode_ERROR_CODE_UPDATE_FAILED).(*UpdateFailedError)
-	if !ok || *failed != (UpdateFailedError{"order-7", "change-address", "too late", "Shipped"}) {
+	if !ok || *failed != (UpdateFailedError{"order-7", "change-address", "too late", "Shipped", false}) {
 		t.Errorf("a failed update: %#v", failed)
 	}
 	broken, ok := operation(client.ErrorCode_ERROR_CODE_ACTOR_OPERATION_FAILED).(*ActorOperationFailedError)

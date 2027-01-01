@@ -311,7 +311,7 @@ func (h *TestWorkflowHandle[O]) Update[A, R any](update *orcher.UpdateDef[A, R],
 	answer := h.run().update(&kernel.UpdateArrived{UpdateId: "update", Name: update.Name(), Args: []*kernel.Payload{payload(data)}})
 	h.env.work()
 	if failure := answer.GetRejected(); failure != nil {
-		return zero, &orcher.UpdateRejectedError{WorkflowID: h.workflowID, UpdateName: update.Name(), Message: failure.GetMessage(), ErrorType: failure.GetErrorType()}
+		return zero, &orcher.UpdateFailedError{WorkflowID: h.workflowID, UpdateName: update.Name(), Message: failure.GetMessage(), ErrorType: failure.GetErrorType(), Rejected: true}
 	}
 	if failure := answer.GetFailed(); failure != nil {
 		return zero, &orcher.UpdateFailedError{WorkflowID: h.workflowID, UpdateName: update.Name(), Message: failure.GetMessage(), ErrorType: failure.GetErrorType()}

@@ -239,34 +239,27 @@ func clientFailure(failure *client.ClientError, workflowID string) error {
 	return &ClientError{Code: code, Message: failure.GetMessage(), Retryable: failure.GetRetryable(), errorType: failure.GetErrorType()}
 }
 
-// UpdateRejectedError is what WorkflowHandle.Update returns when the workflow
-// refused the update before it ran any of the handler: it has no such update, or
-// cannot read its argument. Nothing changed.
-type UpdateRejectedError struct {
-	WorkflowID string
-	UpdateName string
-	Message    string
-	ErrorType  string
-}
-
-func (e *UpdateRejectedError) Error() string {
-	return fmt.Sprintf("orcher: workflow %q rejected update %q: %s", e.WorkflowID, e.UpdateName, e.Message)
-}
-
-// UpdateFailedError is what WorkflowHandle.Update returns when the update's
-// handler failed. What the handler changed before it failed stays changed. An
-// engine that does not tell a refused update apart reports that as one too.
+// UpdateFailedError is what WorkflowHandle.Update returns when the workflow
+// refused the update, or the update's handler failed.
 type UpdateFailedError struct {
 	WorkflowID string
 	UpdateName string
-	// Message is the handler's own.
+	// Message is the handler's own, or says why the workflow refused.
 	Message string
 	// ErrorType is the type of the ApplicationError the handler returned, if it
 	// returned one and the engine passes it on.
 	ErrorType string
+	// Rejected says that the workflow refused the update before it ran any of
+	// the handler, so nothing changed: it has no such update, or cannot read its
+	// argument. When it is false, what the handler changed before it failed
+	// stays changed. An engine that does not tell the two apart leaves it false.
+	Rejected bool
 }
 
 func (e *UpdateFailedError) Error() string {
+	if e.Rejected {
+		return fmt.Sprintf("orcher: workflow %q rejected update %q: %s", e.WorkflowID, e.UpdateName, e.Message)
+	}
 	return fmt.Sprintf("orcher: update %q of workflow %q failed: %s", e.UpdateName, e.WorkflowID, e.Message)
 }
 
@@ -298,13 +291,9 @@ const (
 
 // updateFailure is the error of a call to an update.
 func updateFailure(err error, workflowID, name string) error {
-	if failed, ok := errors.AsType[*ClientError](err); ok {
-		switch failed.Code {
-		case codeUpdateRejected:
-			return &UpdateRejectedError{WorkflowID: workflowID, UpdateName: name, Message: failed.Message, ErrorType: failed.errorType}
-		case codeUpdateFailed:
-			return &UpdateFailedError{WorkflowID: workflowID, UpdateName: name, Message: failed.Message, ErrorType: failed.errorType}
-		}
+	if failed, ok := errors.AsType[*ClientError](err); ok && (failed.Code == codeUpdateFailed || failed.Code == codeUpdateRejected) {
+		return &UpdateFailedError{WorkflowID: workflowID, UpdateName: name, Message: failed.Message, ErrorType: failed.errorType,
+			Rejected: failed.Code == codeUpdateRejected}
 	}
 	return err
 }

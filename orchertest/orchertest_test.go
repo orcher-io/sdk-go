@@ -169,13 +169,13 @@ func TestEventsQueriesAndUpdates(t *testing.T) {
 	}
 	if _, err := run.Update(add, ""); err == nil || !strings.Contains(err.Error(), "an item needs a name") {
 		t.Errorf("adding nothing: %v", err)
-	} else if failed, ok := errors.AsType[*orcher.UpdateFailedError](err); !ok || failed.UpdateName != "add" || failed.ErrorType != "Nameless" {
+	} else if failed, ok := errors.AsType[*orcher.UpdateFailedError](err); !ok || failed.Rejected || failed.UpdateName != "add" || failed.ErrorType != "Nameless" {
 		t.Errorf("adding nothing: %#v", err)
 	}
 	unknown := orcher.Update[string, int]("remove", nil)
 	if _, err := run.Update(unknown, "tea"); err == nil {
 		t.Error("an update that no handler takes was answered")
-	} else if rejected, ok := errors.AsType[*orcher.UpdateRejectedError](err); !ok || rejected.UpdateName != "remove" {
+	} else if failed, ok := errors.AsType[*orcher.UpdateFailedError](err); !ok || !failed.Rejected || failed.UpdateName != "remove" {
 		t.Errorf("an update that no handler takes: %#v", err)
 	}
 	if held, err := run.Query(items, none{}); !slices.Equal(held, []string{"tea", "milk"}) || err != nil {
