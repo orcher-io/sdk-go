@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.4](https://github.com/orcher-io/sdk-go/compare/v0.2.3...v0.2.4) (2027-01-01)
+
+
+### Features
+
+* **client:** let a caller name an update's ID ([#55](https://github.com/orcher-io/sdk-go/issues/55)) ([9db95f2](https://github.com/orcher-io/sdk-go/commit/9db95f2b81e79274d2b269c8e0f9cc5cfe25c761))
+* **deps:** move to sdk-core 0.30.1 ([#49](https://github.com/orcher-io/sdk-go/issues/49)) ([94dd65b](https://github.com/orcher-io/sdk-go/commit/94dd65b0fae0182e5e7223ebd641fd175dab4e77))
+* read connection settings from the environment ([#52](https://github.com/orcher-io/sdk-go/issues/52)) ([4b75377](https://github.com/orcher-io/sdk-go/commit/4b753772acf586c0afb8501d7f6561873bdbc626))
+* **worker:** report what a worker's calls to the engine did ([#54](https://github.com/orcher-io/sdk-go/issues/54)) ([3ac64be](https://github.com/orcher-io/sdk-go/commit/3ac64be7a4b5ef01159b80064c56d0b658f66817))
+* **workflow:** tell when a run started and how long it has taken ([#53](https://github.com/orcher-io/sdk-go/issues/53)) ([70e7de0](https://github.com/orcher-io/sdk-go/commit/70e7de03896dda39d489900aecb74a14c7555126))
+
 ## [0.2.3](https://github.com/orcher-io/sdk-go/compare/v0.2.2...v0.2.3) (2026-12-30)
 
 
