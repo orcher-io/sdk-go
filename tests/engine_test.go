@@ -242,7 +242,7 @@ var (
 	})
 	engineAdd = orcher.Update("engine-add", func(ctx *orcher.WorkflowContext, item string) (int, error) {
 		if item == "" {
-			return 0, errors.New("an item needs a name")
+			return 0, orcher.NewApplicationError("Nameless", "an item needs a name")
 		}
 		items, _, err := ctx.GetState[[]string]("items")
 		if err != nil {
@@ -402,8 +402,12 @@ func onAnEngine(t *testing.T, server string, live int, transport orcher.Transpor
 					t.Errorf("adding %s: %d, %v", item, n, err)
 				}
 			}
-			if _, err := cart.Update(limited, engineAdd, ""); err == nil || !strings.Contains(err.Error(), "an item needs a name") {
-				t.Errorf("adding nothing: %v", err)
+			_, err = cart.Update(limited, engineAdd, "")
+			// An engine that does not pass the error's type on leaves it empty.
+			if failed, ok := errors.AsType[*orcher.UpdateFailedError](err); !ok || *failed != (orcher.UpdateFailedError{
+				WorkflowID: cart.WorkflowID(), UpdateName: "engine-add", Message: "an item needs a name", ErrorType: failed.ErrorType}) ||
+				failed.ErrorType != "" && failed.ErrorType != "Nameless" {
+				t.Errorf("adding nothing: %#v", err)
 			}
 			if items, err := cart.Query(limited, engineItems, empty{}); err != nil || !slices.Equal(items, []string{"tea", "milk"}) {
 				t.Errorf("asked, it has %q, %v", items, err)

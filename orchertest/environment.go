@@ -310,10 +310,11 @@ func (h *TestWorkflowHandle[O]) Update[A, R any](update *orcher.UpdateDef[A, R],
 	}
 	answer := h.run().update(&kernel.UpdateArrived{UpdateId: "update", Name: update.Name(), Args: []*kernel.Payload{payload(data)}})
 	h.env.work()
-	for _, failure := range []*kernel.Failure{answer.GetRejected(), answer.GetFailed()} {
-		if failure != nil {
-			return zero, errors.New(failure.GetMessage())
-		}
+	if failure := answer.GetRejected(); failure != nil {
+		return zero, &orcher.UpdateRejectedError{WorkflowID: h.workflowID, UpdateName: update.Name(), Message: failure.GetMessage(), ErrorType: failure.GetErrorType()}
+	}
+	if failure := answer.GetFailed(); failure != nil {
+		return zero, &orcher.UpdateFailedError{WorkflowID: h.workflowID, UpdateName: update.Name(), Message: failure.GetMessage(), ErrorType: failure.GetErrorType()}
 	}
 	if answer == nil {
 		return zero, fmt.Errorf("orchertest: workflow %q failed before it answered the update", h.workflowID)

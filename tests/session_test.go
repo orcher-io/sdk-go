@@ -247,7 +247,8 @@ func TestActorsAndStreamsOnAnEngine(t *testing.T) {
 		t.Errorf("another account holds %d, %v", balance, err)
 	}
 	_, err = account.Invoke(ctx, engineDeposit, -1)
-	if failed, ok := errors.AsType[*orcher.ClientError](err); !ok || !strings.Contains(failed.Message, "an amount is above zero") {
+	if failed, ok := errors.AsType[*orcher.ActorOperationFailedError](err); !ok || failed.ActorName != engineAccount.Name() || failed.Key != queue ||
+		failed.Operation != "deposit" || !strings.Contains(failed.Message, "an amount is above zero") || failed.ErrorType != "" && failed.ErrorType != "Negative" {
 		t.Errorf("a deposit that fails: %#v", err)
 	}
 	ledger := account.Stream("ledger")

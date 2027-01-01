@@ -25,6 +25,27 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
+## 0.3.0
+
+Updates and actor operations whose own code fails have errors of their own:
+
+| Call | Before | Now |
+|---|---|---|
+| `WorkflowHandle.Update` whose handler failed | `*ClientError` with `CodeUnknown` | `*UpdateFailedError` |
+| `WorkflowHandle.Update` that the workflow refused | `*ClientError` with `CodeUnknown` | `*UpdateRejectedError`, or `*UpdateFailedError` from an engine that does not tell the two apart |
+| `ActorRef.Invoke` and `Send` whose code failed | `*ClientError` with `CodeWorkflowExecutionFailed` | `*ActorOperationFailedError` |
+
+Each has the code's own message, and the type of the `ApplicationError` it
+returned when the engine passes that on. Code that looks for a `*ClientError` in
+these cases needs to look for the new type:
+
+```go
+if failed, ok := errors.AsType[*orcher.UpdateFailedError](err); ok && failed.ErrorType == "AlreadyShipped" {
+```
+
+Operations that time out or are cancelled are still a `*ClientError`. In
+`orchertest`, `TestWorkflowHandle.Update` returns the same new errors.
+
 ## 0.2.4
 
 A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and

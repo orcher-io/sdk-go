@@ -194,12 +194,15 @@ const (
 )
 
 // ClientError is a client's call that failed. A call about a workflow that
-// does not exist, or that ended without a result, is a WorkflowError.
+// does not exist, or that ended without a result, is a WorkflowError. An update
+// or an actor's operation whose own code failed has an error of its own.
 type ClientError struct {
 	Code    ErrorCode
 	Message string
 	// Retryable says that the call could succeed if made again.
 	Retryable bool
+	// errorType is for the errors that updateFailure and operationFailure make.
+	errorType string
 }
 
 func (e *ClientError) Error() string { return "orcher: " + e.Message }
@@ -233,7 +236,90 @@ func clientFailure(failure *client.ClientError, workflowID string) error {
 			RunID:      failure.GetRunId(),
 		}
 	}
-	return &ClientError{Code: code, Message: failure.GetMessage(), Retryable: failure.GetRetryable()}
+	return &ClientError{Code: code, Message: failure.GetMessage(), Retryable: failure.GetRetryable(), errorType: failure.GetErrorType()}
+}
+
+// UpdateRejectedError is what WorkflowHandle.Update returns when the workflow
+// refused the update before it ran any of the handler: it has no such update, or
+// cannot read its argument. Nothing changed.
+type UpdateRejectedError struct {
+	WorkflowID string
+	UpdateName string
+	Message    string
+	ErrorType  string
+}
+
+func (e *UpdateRejectedError) Error() string {
+	return fmt.Sprintf("orcher: workflow %q rejected update %q: %s", e.WorkflowID, e.UpdateName, e.Message)
+}
+
+// UpdateFailedError is what WorkflowHandle.Update returns when the update's
+// handler failed. What the handler changed before it failed stays changed. An
+// engine that does not tell a refused update apart reports that as one too.
+type UpdateFailedError struct {
+	WorkflowID string
+	UpdateName string
+	// Message is the handler's own.
+	Message string
+	// ErrorType is the type of the ApplicationError the handler returned, if it
+	// returned one and the engine passes it on.
+	ErrorType string
+}
+
+func (e *UpdateFailedError) Error() string {
+	return fmt.Sprintf("orcher: update %q of workflow %q failed: %s", e.UpdateName, e.WorkflowID, e.Message)
+}
+
+// ActorOperationFailedError is what ActorRef.Invoke and ActorRef.Send return
+// when the operation's own code failed. An operation that timed out or was
+// cancelled is a ClientError.
+type ActorOperationFailedError struct {
+	ActorName string
+	Key       string
+	Operation string
+	// Message is the operation's own.
+	Message string
+	// ErrorType is the type of the ApplicationError the operation returned, if
+	// it returned one and the engine passes it on.
+	ErrorType string
+}
+
+func (e *ActorOperationFailedError) Error() string {
+	return fmt.Sprintf("orcher: operation %q of actor %q (%s) failed: %s", e.Operation, e.ActorName, e.Key, e.Message)
+}
+
+// These codes come with an error type of their own, so no ClientError that a
+// program gets has them.
+const (
+	codeUpdateRejected       ErrorCode = "UPDATE_REJECTED"
+	codeUpdateFailed         ErrorCode = "UPDATE_FAILED"
+	codeActorOperationFailed ErrorCode = "ACTOR_OPERATION_FAILED"
+)
+
+// updateFailure is the error of a call to an update.
+func updateFailure(err error, workflowID, name string) error {
+	if failed, ok := errors.AsType[*ClientError](err); ok {
+		switch failed.Code {
+		case codeUpdateRejected:
+			return &UpdateRejectedError{WorkflowID: workflowID, UpdateName: name, Message: failed.Message, ErrorType: failed.errorType}
+		case codeUpdateFailed:
+			return &UpdateFailedError{WorkflowID: workflowID, UpdateName: name, Message: failed.Message, ErrorType: failed.errorType}
+		}
+	}
+	return err
+}
+
+// operationFailure is the error of a call to an actor.
+func operationFailure(err error, actor, key, operation string) error {
+	if failed, ok := errors.AsType[*ClientError](err); ok && failed.Code == codeActorOperationFailed {
+		return &ActorOperationFailedError{ActorName: actor, Key: key, Operation: operation, Message: failed.Message, ErrorType: failed.errorType}
+	}
+	if failed, ok := errors.AsType[*WorkflowError](err); ok {
+		// The core has one kind of error for all code that timed out or was
+		// cancelled.
+		return &ClientError{Code: failed.Code, Message: failed.Message}
+	}
+	return err
 }
 
 // coreFailure is an error of the core library's interface as this package's.

@@ -70,6 +70,19 @@ const (
 	ErrorCode_ERROR_CODE_DATA_LOSS           ErrorCode = 20
 	ErrorCode_ERROR_CODE_INTERNAL            ErrorCode = 21
 	ErrorCode_ERROR_CODE_UNKNOWN             ErrorCode = 22
+	// The workflow refused the update before applying it: nothing changed.
+	// ClientError.message is the workflow's own message and error_type the
+	// type of error it raised.
+	ErrorCode_ERROR_CODE_UPDATE_REJECTED ErrorCode = 23
+	// The workflow's update handler failed while applying it: changes it made
+	// before failing may stand. Also for a failed update from an engine that
+	// does not tell a refusal apart. message and error_type as for a refusal.
+	ErrorCode_ERROR_CODE_UPDATE_FAILED ErrorCode = 24
+	// The actor operation's handler failed. ClientError.message is its own
+	// message and error_type the type of error it raised, empty from an engine
+	// that does not pass it on. An operation that timed out or was cancelled
+	// keeps the codes it had.
+	ErrorCode_ERROR_CODE_ACTOR_OPERATION_FAILED ErrorCode = 25
 )
 
 // Enum value maps for ErrorCode.
@@ -98,6 +111,9 @@ var (
 		20: "ERROR_CODE_DATA_LOSS",
 		21: "ERROR_CODE_INTERNAL",
 		22: "ERROR_CODE_UNKNOWN",
+		23: "ERROR_CODE_UPDATE_REJECTED",
+		24: "ERROR_CODE_UPDATE_FAILED",
+		25: "ERROR_CODE_ACTOR_OPERATION_FAILED",
 	}
 	ErrorCode_value = map[string]int32{
 		"ERROR_CODE_UNSPECIFIED":               0,
@@ -123,6 +139,9 @@ var (
 		"ERROR_CODE_DATA_LOSS":                 20,
 		"ERROR_CODE_INTERNAL":                  21,
 		"ERROR_CODE_UNKNOWN":                   22,
+		"ERROR_CODE_UPDATE_REJECTED":           23,
+		"ERROR_CODE_UPDATE_FAILED":             24,
+		"ERROR_CODE_ACTOR_OPERATION_FAILED":    25,
 	}
 )
 
@@ -1037,7 +1056,11 @@ type ClientError struct {
 	// ERROR_CODE_WORKFLOW_ALREADY_EXISTS, the run holding the id.
 	RunId string `protobuf:"bytes,4,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	// For a workflow that ended without a result, how it ended.
-	Status        WorkflowStatus `protobuf:"varint,5,opt,name=status,proto3,enum=orcher.client.v1.WorkflowStatus" json:"status,omitempty"`
+	Status WorkflowStatus `protobuf:"varint,5,opt,name=status,proto3,enum=orcher.client.v1.WorkflowStatus" json:"status,omitempty"`
+	// The type of error the application raised, for ERROR_CODE_UPDATE_REJECTED,
+	// ERROR_CODE_UPDATE_FAILED and ERROR_CODE_ACTOR_OPERATION_FAILED. Empty
+	// otherwise, and when the code that failed named none.
+	ErrorType     string `protobuf:"bytes,6,opt,name=error_type,json=errorType,proto3" json:"error_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1105,6 +1128,13 @@ func (x *ClientError) GetStatus() WorkflowStatus {
 		return x.Status
 	}
 	return WorkflowStatus_WORKFLOW_STATUS_UNSPECIFIED
+}
+
+func (x *ClientError) GetErrorType() string {
+	if x != nil {
+		return x.ErrorType
+	}
+	return ""
 }
 
 // WorkflowRef names one workflow, and one of its runs when run_id is set.
@@ -2358,10 +2388,18 @@ func (x *Query) GetArgs() []byte {
 // Update asks a running workflow to change and say how. Answered with the
 // update's value.
 type Update struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workflow      *WorkflowRef           `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
-	UpdateName    string                 `protobuf:"bytes,2,opt,name=update_name,json=updateName,proto3" json:"update_name,omitempty"`
-	Args          []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Workflow   *WorkflowRef           `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	UpdateName string                 `protobuf:"bytes,2,opt,name=update_name,json=updateName,proto3" json:"update_name,omitempty"`
+	Args       []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
+	// The id the update is known by. Empty: sdk-core chooses one for this
+	// call. Either way, sdk-core sends every attempt of the call under that
+	// id. A call under an id that is still waiting for its answer on the
+	// engine joins that update instead of starting a second one. The engine
+	// does not look up an update that was already answered, or whose caller
+	// left: asking again under its id after that can run the update again.
+	// On engines before 0.8.0, only calls that reach the same engine join.
+	UpdateId      string `protobuf:"bytes,4,opt,name=update_id,json=updateId,proto3" json:"update_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2415,6 +2453,13 @@ func (x *Update) GetArgs() []byte {
 		return x.Args
 	}
 	return nil
+}
+
+func (x *Update) GetUpdateId() string {
+	if x != nil {
+		return x.UpdateId
+	}
+	return ""
 }
 
 // Cancel asks a run to cancel. Answered with Done.
@@ -3629,13 +3674,15 @@ const file_client_proto_rawDesc = "" +
 	"\x04done\x18\v \x01(\v2\x16.orcher.client.v1.DoneH\x00R\x04done\x12E\n" +
 	"\rstream_chunks\x18\f \x01(\v2\x1e.orcher.client.v1.StreamChunksH\x00R\fstreamChunksB\b\n" +
 	"\x06answer\"\x06\n" +
-	"\x04Done\"\xc7\x01\n" +
+	"\x04Done\"\xe6\x01\n" +
 	"\vClientError\x12/\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x1b.orcher.client.v1.ErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1c\n" +
 	"\tretryable\x18\x03 \x01(\bR\tretryable\x12\x15\n" +
 	"\x06run_id\x18\x04 \x01(\tR\x05runId\x128\n" +
-	"\x06status\x18\x05 \x01(\x0e2 .orcher.client.v1.WorkflowStatusR\x06status\"E\n" +
+	"\x06status\x18\x05 \x01(\x0e2 .orcher.client.v1.WorkflowStatusR\x06status\x12\x1d\n" +
+	"\n" +
+	"error_type\x18\x06 \x01(\tR\terrorType\"E\n" +
 	"\vWorkflowRef\x12\x1f\n" +
 	"\vworkflow_id\x18\x01 \x01(\tR\n" +
 	"workflowId\x12\x15\n" +
@@ -3748,12 +3795,13 @@ const file_client_proto_rawDesc = "" +
 	"\bworkflow\x18\x01 \x01(\v2\x1d.orcher.client.v1.WorkflowRefR\bworkflow\x12\x1d\n" +
 	"\n" +
 	"query_name\x18\x02 \x01(\tR\tqueryName\x12\x12\n" +
-	"\x04args\x18\x03 \x01(\fR\x04args\"x\n" +
+	"\x04args\x18\x03 \x01(\fR\x04args\"\x95\x01\n" +
 	"\x06Update\x129\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x1d.orcher.client.v1.WorkflowRefR\bworkflow\x12\x1f\n" +
 	"\vupdate_name\x18\x02 \x01(\tR\n" +
 	"updateName\x12\x12\n" +
-	"\x04args\x18\x03 \x01(\fR\x04args\"\x87\x01\n" +
+	"\x04args\x18\x03 \x01(\fR\x04args\x12\x1b\n" +
+	"\tupdate_id\x18\x04 \x01(\tR\bupdateId\"\x87\x01\n" +
 	"\x06Cancel\x129\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x1d.orcher.client.v1.WorkflowRefR\bworkflow\x12B\n" +
 	"\x0fcleanup_timeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x0ecleanupTimeout\"^\n" +
@@ -3851,7 +3899,7 @@ const file_client_proto_rawDesc = "" +
 	"\x12DeprecateNamespace\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"%\n" +
 	"\x0fDeleteNamespace\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\xda\x05\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\xbf\x06\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dERROR_CODE_WORKFLOW_NOT_FOUND\x10\x01\x12&\n" +
@@ -3876,7 +3924,10 @@ const file_client_proto_rawDesc = "" +
 	"\x18ERROR_CODE_UNIMPLEMENTED\x10\x13\x12\x18\n" +
 	"\x14ERROR_CODE_DATA_LOSS\x10\x14\x12\x17\n" +
 	"\x13ERROR_CODE_INTERNAL\x10\x15\x12\x16\n" +
-	"\x12ERROR_CODE_UNKNOWN\x10\x16*\xe1\x02\n" +
+	"\x12ERROR_CODE_UNKNOWN\x10\x16\x12\x1e\n" +
+	"\x1aERROR_CODE_UPDATE_REJECTED\x10\x17\x12\x1c\n" +
+	"\x18ERROR_CODE_UPDATE_FAILED\x10\x18\x12%\n" +
+	"!ERROR_CODE_ACTOR_OPERATION_FAILED\x10\x19*\xe1\x02\n" +
 	"\x0eWorkflowStatus\x12\x1f\n" +
 	"\x1bWORKFLOW_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17WORKFLOW_STATUS_RUNNING\x10\x01\x12\x1d\n" +

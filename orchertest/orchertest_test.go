@@ -39,7 +39,7 @@ var (
 		}
 		if err := ctx.RegisterUpdateHandler(add, func(item string) (int, error) {
 			if item == "" {
-				return 0, errors.New("an item needs a name")
+				return 0, orcher.NewApplicationError("Nameless", "an item needs a name")
 			}
 			held = append(held, item)
 			return len(held), ctx.SetState("held", held)
@@ -169,6 +169,14 @@ func TestEventsQueriesAndUpdates(t *testing.T) {
 	}
 	if _, err := run.Update(add, ""); err == nil || !strings.Contains(err.Error(), "an item needs a name") {
 		t.Errorf("adding nothing: %v", err)
+	} else if failed, ok := errors.AsType[*orcher.UpdateFailedError](err); !ok || failed.UpdateName != "add" || failed.ErrorType != "Nameless" {
+		t.Errorf("adding nothing: %#v", err)
+	}
+	unknown := orcher.Update[string, int]("remove", nil)
+	if _, err := run.Update(unknown, "tea"); err == nil {
+		t.Error("an update that no handler takes was answered")
+	} else if rejected, ok := errors.AsType[*orcher.UpdateRejectedError](err); !ok || rejected.UpdateName != "remove" {
+		t.Errorf("an update that no handler takes: %#v", err)
 	}
 	if held, err := run.Query(items, none{}); !slices.Equal(held, []string{"tea", "milk"}) || err != nil {
 		t.Errorf("it holds %v, %v", held, err)

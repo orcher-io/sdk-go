@@ -2,7 +2,6 @@ package orcher
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -370,7 +369,7 @@ func (a *ActorRef) Key() string { return a.key }
 
 // Invoke runs an operation on the actor and returns its result. The operation
 // may take as long as ctx allows, or the engine's default when ctx has no
-// deadline.
+// deadline. When its code fails, the error is an ActorOperationFailedError.
 func (a *ActorRef) Invoke[I, O any](ctx context.Context, operation *OperationDef[I, O], input I) (O, error) {
 	var zero O
 	name := a.actor.name + "." + operation.definition.name
@@ -402,12 +401,8 @@ func (a *ActorRef) invoke(ctx context.Context, operation *operationDefinition, n
 	}
 	invoke := &client.InvokeActor{ActorName: a.actor.name, Key: a.key, Operation: operation.name, Payload: data, OperationTimeout: timeLeft(ctx)}
 	answer, err := a.client.call(ctx, "", &client.ClientCall{Call: &client.ClientCall_InvokeActor{InvokeActor: invoke}})
-	if failed, ok := errors.AsType[*WorkflowError](err); ok {
-		// The core has one kind of error for all code that failed.
-		return nil, &ClientError{Code: failed.Code, Message: failed.Message}
-	}
 	if err != nil {
-		return nil, err
+		return nil, operationFailure(err, a.actor.name, a.key, operation.name)
 	}
 	return answer.GetValue(), nil
 }
