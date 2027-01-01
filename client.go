@@ -318,9 +318,33 @@ func (h *WorkflowHandle[O]) Query[A, R any](ctx context.Context, query *QueryDef
 // returned. It waits until the workflow has made the change. When the handler
 // fails or the workflow refuses the update, the error is an UpdateFailedError.
 func (h *WorkflowHandle[O]) Update[A, R any](ctx context.Context, update *UpdateDef[A, R], args A) (R, error) {
+	return h.UpdateWithOptions(ctx, update, args, UpdateOptions{})
+}
+
+// UpdateOptions says how a workflow is asked to change its state. A field left
+// at zero takes its default.
+type UpdateOptions struct {
+	// UpdateID names the update. The default is a new ID for each call.
+	//
+	// A call under the ID of an update that is still waiting for its answer
+	// joins that update: the handler runs once, and both calls get its answer.
+	// The ID does not make an update run only once for good. Once the update
+	// is answered, or its caller has gone, asking again under the same ID can
+	// run the handler again. On engines before 0.8.0, only calls that reach
+	// the same engine join.
+	UpdateID string
+}
+
+// UpdateWithOptions is Update with options.
+func (h *WorkflowHandle[O]) UpdateWithOptions[A, R any](ctx context.Context, update *UpdateDef[A, R], args A, options UpdateOptions) (R, error) {
 	name := update.definition.name
 	answer, err := ask[A, R](ctx, h.client, h.workflowID, "update", name, args, func(data []byte) *client.ClientCall {
-		return &client.ClientCall{Call: &client.ClientCall_Update{Update: &client.Update{Workflow: h.ref(), UpdateName: name, Args: data}}}
+		return &client.ClientCall{Call: &client.ClientCall_Update{Update: &client.Update{
+			Workflow:   h.ref(),
+			UpdateName: name,
+			Args:       data,
+			UpdateId:   options.UpdateID,
+		}}}
 	})
 	return answer, updateFailure(err, h.workflowID, name)
 }
