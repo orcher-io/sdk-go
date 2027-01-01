@@ -81,5 +81,5 @@ All are counters. `error.type` is a gRPC status, such as `UNAVAILABLE`, or
 `transport` for a call that got no answer. `duration` divided by `calls` is the
 average time of a call. A worker that polls waits for work in its poll calls, so
 those are slow by design. On the worker stream, work and answers share the one
-call `orcher.v1.WorkerSession/Open`, so there are few calls to count. For the spread of the times, read `LatencyBuckets` from
-`worker.WireMetrics()`.
+call `orcher.v1.WorkerSession/Open`, so there are few calls to count. For the
+spread of the times, read `LatencyBuckets` from `worker.WireMetrics()`.
