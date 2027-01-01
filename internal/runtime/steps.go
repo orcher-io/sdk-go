@@ -25,6 +25,9 @@ func (r *Run) CancelDelivered() bool { return r.cancelDelivered }
 // Now is the workflow's clock.
 func (r *Run) Now() time.Time { return r.now }
 
+// StartedAt is when the run started, as the engine recorded it.
+func (r *Run) StartedAt() time.Time { return r.startedAt }
+
 // InQuery says a query's handler is running.
 func (r *Run) InQuery() bool { return r.current != nil && r.current.handler == "query" }
 
