@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,7 +107,7 @@ func (c *coreLogger) write(record *host.LogRecord) {
 	if record.GetTime() != nil {
 		at = record.GetTime().AsTime().Local()
 	}
-	line := slog.NewRecord(at, level, record.GetMessage(), 0)
+	line := slog.NewRecord(at, level, oneLine(record.GetMessage()), 0)
 	line.AddAttrs(slog.String("target", record.GetTarget()))
 	for _, name := range slices.Sorted(maps.Keys(record.GetFields())) {
 		line.AddAttrs(slog.String(name, record.GetFields()[name]))
@@ -116,3 +118,24 @@ func (c *coreLogger) write(record *host.LogRecord) {
 	// A logger has nowhere to report that it failed.
 	_ = handler.Handle(ctx, line)
 }
+
+// oneLine is a message with the characters that do not print, such as line
+// breaks, written as Go escapes: slog's default handler prints a message as it
+// is.
+func oneLine(message string) string {
+	if !strings.ContainsFunc(message, hidden) {
+		return message
+	}
+	var b strings.Builder
+	for _, r := range message {
+		if hidden(r) {
+			quoted := strconv.QuoteRune(r)
+			b.WriteString(quoted[1 : len(quoted)-1])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func hidden(r rune) bool { return !strconv.IsPrint(r) }
