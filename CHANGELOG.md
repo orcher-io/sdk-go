@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/orcher-io/sdk-go/compare/v0.2.4...v0.2.5) (2027-01-01)
+
+
+### Bug Fixes
+
+* **logs:** keep each log line of the core on one line ([#57](https://github.com/orcher-io/sdk-go/issues/57)) ([2ed8527](https://github.com/orcher-io/sdk-go/commit/2ed85275d01515d0a58645c351da06104b75a2c2))
+
 ## [0.2.4](https://github.com/orcher-io/sdk-go/compare/v0.2.3...v0.2.4) (2027-01-01)
 
 
