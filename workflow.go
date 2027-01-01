@@ -454,6 +454,18 @@ type WorkflowTime struct{ run *runtime.Run }
 // workflow started. It does not move while the code runs.
 func (t *WorkflowTime) Now() time.Time { return t.run.Now() }
 
+// StartedAt is when this run of the workflow started. Unlike Now, it never
+// moves. A run that RestartFresh began has a start of its own.
+func (t *WorkflowTime) StartedAt() time.Time { return t.run.StartedAt() }
+
+// Elapsed is the time from StartedAt to Now, so it is the same at this point of
+// the code in every replay:
+//
+//	if ctx.Time().Elapsed() > 48*time.Hour {
+//		return ctx.ExecuteTask(EscalateOrder, order).Get()
+//	}
+func (t *WorkflowTime) Elapsed() time.Duration { return t.Now().Sub(t.StartedAt()) }
+
 // Random gives random values that a replay repeats.
 func (c *WorkflowContext) Random() *WorkflowRandom { return &WorkflowRandom{c.run.Random()} }
 
