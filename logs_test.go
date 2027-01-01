@@ -2,7 +2,9 @@ package orcher
 
 import (
 	"bytes"
+	"log"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -55,4 +57,21 @@ func TestWhereTheCoreLogs(t *testing.T) {
 	expect(second)
 	stopAgain()
 	expect(slog.Default())
+}
+
+func TestALineOfTheCoreStaysOneLine(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	var logs coreLogger
+	// The handler that a program has until it sets one.
+	logs.write(&host.LogRecord{
+		Level:   host.LogLevel_LOG_LEVEL_ERROR,
+		Message: "the workflow failed (no stock\r\nfor \x1b[31m\u2028\"tea\" in Tromsø)",
+		Fields:  map[string]string{"error": "no stock\nfor tea"},
+	})
+	if got := strings.TrimSuffix(out.String(), "\n"); strings.ContainsAny(got, "\r\n\x1b\u2028") ||
+		!strings.Contains(got, `the workflow failed (no stock\r\nfor \x1b[31m\u2028"tea" in Tromsø)`) {
+		t.Errorf("got %q", got)
+	}
 }
