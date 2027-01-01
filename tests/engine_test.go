@@ -470,6 +470,23 @@ func onAnEngine(t *testing.T, server string, live int, transport orcher.Transpor
 		if err := handle.Terminate(limited, "the test is over"); err != nil {
 			t.Error(err)
 		}
+		named.WorkflowIDReusePolicy = orcher.RejectDuplicate
+		_, err = client.StartWorkflow(limited, engineConfirm, order{}, named)
+		taken, ok = errors.AsType[*orcher.WorkflowError](err)
+		if !ok || taken.Code != orcher.CodeWorkflowAlreadyExists || taken.RunID != handle.RunID() {
+			t.Errorf("starting it again once it ended: %#v", err)
+		}
+		named.WorkflowIDReusePolicy = orcher.AllowDuplicateFailedOnly
+		again, err := client.StartWorkflow(limited, engineConfirm, order{}, named)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again.RunID() == handle.RunID() {
+			t.Error("the second run is the first")
+		}
+		if err := again.Terminate(limited, "the test is over"); err != nil {
+			t.Error(err)
+		}
 		_, err = client.GetWorkflowHandle(engineConfirm, unique()).Result(limited)
 		if err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Errorf("a workflow that does not exist: %v", err)

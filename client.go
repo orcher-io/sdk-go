@@ -140,26 +140,34 @@ func (c *Client) call(ctx context.Context, workflowID string, call *client.Clien
 }
 
 // WorkflowIDReusePolicy says what starting a workflow does when its id has
-// been used.
+// been used. Left unset, the engine decides: from engine ENGINE_VERSION on it
+// is RejectDuplicate, and before that it was AllowDuplicate.
+//
+// A start that is refused returns a WorkflowError with the code
+// CodeWorkflowAlreadyExists and the RunID of the earlier run. The engine knows
+// an id for as long as it keeps the run.
 type WorkflowIDReusePolicy int
 
 const (
-	// AllowDuplicate starts a new run once the earlier one has ended. It is
-	// the default.
+	// AllowDuplicate starts a new run once the earlier one has ended, however
+	// it ended.
 	AllowDuplicate WorkflowIDReusePolicy = iota + 1
 	// AllowDuplicateFailedOnly starts a new run only when the earlier one did
-	// not complete.
+	// not complete: it failed, timed out, was cancelled or was terminated.
 	AllowDuplicateFailedOnly
 	// RejectDuplicate never uses an id twice.
 	RejectDuplicate
-	// TerminateIfRunning ends the earlier run if it is still running.
+	// TerminateIfRunning starts a new run, and first ends the earlier one if it
+	// is still running.
 	TerminateIfRunning
 )
 
 // StartWorkflowOptions says how a workflow starts. A field left at zero takes
 // its default.
 type StartWorkflowOptions struct {
-	// WorkflowID names the workflow. The default is a random UUID.
+	// WorkflowID names the workflow. The default is a random UUID. An id of
+	// your own, such as an order's, is how a workflow starts only once: see
+	// WorkflowIDReusePolicy.
 	WorkflowID string
 	// TaskQueue is the queue its worker serves. It is required.
 	TaskQueue string
@@ -175,7 +183,8 @@ type StartWorkflowOptions struct {
 	CronSchedule string
 	// RetryPolicy runs it again when it fails. By default it is not retried.
 	RetryPolicy *RetryPolicy
-	// WorkflowIDReusePolicy says what to do when the id has been used.
+	// WorkflowIDReusePolicy says what to do when the id has been used. The
+	// default is the engine's, RejectDuplicate from engine ENGINE_VERSION on.
 	WorkflowIDReusePolicy WorkflowIDReusePolicy
 	// Priority runs it before waiting workflows of a lower priority.
 	Priority uint32
