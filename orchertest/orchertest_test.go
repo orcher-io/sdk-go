@@ -401,3 +401,36 @@ func TestAnActorOnItsOwn(t *testing.T) {
 		t.Errorf("changes %v, %v", changes, err)
 	}
 }
+
+func TestElapsedTimeIsSinceTheRunsStart(t *testing.T) {
+	type reading struct{ Started, Now, Elapsed string }
+	read := func(ctx *orcher.WorkflowContext) reading {
+		clock := ctx.Time()
+		return reading{clock.StartedAt().UTC().Format(time.RFC3339), clock.Now().UTC().Format(time.RFC3339), clock.Elapsed().String()}
+	}
+	clock := orcher.Workflow("clock", func(ctx *orcher.WorkflowContext, run int) ([]reading, error) {
+		seen := []reading{read(ctx)}
+		if err := ctx.Sleep(time.Hour); err != nil {
+			return nil, err
+		}
+		seen = append(seen, read(ctx))
+		if run == 1 {
+			return nil, ctx.RestartFresh(2)
+		}
+		err := ctx.Sleep(30 * time.Minute)
+		return append(seen, read(ctx)), err
+	})
+	env := orchertest.NewTestWorkflowEnvironment()
+	env.SetCurrentTime(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	const start = "2027-01-01T00:00:00Z"
+	want := []reading{{start, start, "0s"}, {start, "2027-01-01T01:00:00Z", "1h0m0s"}, {start, "2027-01-01T01:30:00Z", "1h30m0s"}}
+	if got, err := env.ExecuteWorkflow(clock, 2); !slices.Equal(got, want) || err != nil {
+		t.Errorf("got  %v, %v\nwant %v", got, err, want)
+	}
+
+	env = orchertest.NewTestWorkflowEnvironment()
+	env.SetCurrentTime(time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC))
+	if got, err := env.ExecuteWorkflow(clock, 1); !slices.Equal(got, want) || err != nil {
+		t.Errorf("restarted after an hour:\ngot  %v, %v\nwant %v", got, err, want)
+	}
+}
