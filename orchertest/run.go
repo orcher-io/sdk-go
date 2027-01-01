@@ -582,6 +582,11 @@ func errorCode(end kernel.End) orcher.ErrorCode {
 	}
 }
 
+// terminate ends the run at once.
+func (r *testRun) terminate(reason string) {
+	r.end(ended{end: kernel.End_END_TERMINATED, failure: &kernel.Failure{Message: reason, Code: kernel.FailureCode_FAILURE_CODE_TERMINATED}})
+}
+
 // stuck says what the run waits for, when nothing is left that could end the
 // wait.
 func (r *testRun) stuck() error {

@@ -159,8 +159,8 @@ func (e *TestWorkflowEnvironment) ExecuteWorkflow[I, O any](workflow *orcher.Wor
 
 // StartWorkflow starts a workflow and runs it until it waits. The clock does
 // not move, so the test can send events, ask queries or move the clock itself
-// before it asks for the result. CronSchedule and WorkflowIDReusePolicy are
-// ignored, and the workflow id must be new or its workflow ended.
+// before it asks for the result. CronSchedule is ignored. An id that the test
+// has used is refused unless WorkflowIDReusePolicy allows it, as by an engine.
 func (e *TestWorkflowEnvironment) StartWorkflow[I, O any](workflow *orcher.WorkflowDef[I, O], input I, options orcher.StartWorkflowOptions) (*TestWorkflowHandle[O], error) {
 	if !bridge.Runs(workflow) {
 		return nil, fmt.Errorf("orchertest: workflow %q has no function here: another program runs it", workflow.Name())
@@ -175,12 +175,17 @@ func (e *TestWorkflowEnvironment) StartWorkflow[I, O any](workflow *orcher.Workf
 	if options.TaskQueue == "" {
 		options.TaskQueue = "test"
 	}
-	if open := e.runs[options.WorkflowID]; open != nil && open.ended == nil {
-		return nil, &orcher.WorkflowError{
-			Code:       orcher.CodeWorkflowAlreadyExists,
-			Message:    "a workflow with this id is running",
-			WorkflowID: options.WorkflowID,
-			RunID:      open.runID,
+	if earlier := e.runs[options.WorkflowID]; earlier != nil {
+		if problem := refusal(earlier, options.WorkflowIDReusePolicy); problem != "" {
+			return nil, &orcher.WorkflowError{
+				Code:       orcher.CodeWorkflowAlreadyExists,
+				Message:    problem,
+				WorkflowID: options.WorkflowID,
+				RunID:      earlier.runID,
+			}
+		}
+		if earlier.ended == nil {
+			earlier.terminate("a start with TerminateIfRunning took its id")
 		}
 	}
 	e.steps = 0
@@ -199,6 +204,22 @@ func (e *TestWorkflowEnvironment) StartWorkflow[I, O any](workflow *orcher.Workf
 	}, 0)
 	e.work()
 	return &TestWorkflowHandle[O]{env: e, workflowID: options.WorkflowID}, nil
+}
+
+// refusal says why a start may not take the id of an earlier run, or nothing
+// if it may.
+func refusal(earlier *testRun, policy orcher.WorkflowIDReusePolicy) string {
+	switch {
+	case policy == orcher.TerminateIfRunning:
+		return ""
+	case earlier.ended == nil:
+		return "a workflow with this id is running"
+	case policy == orcher.AllowDuplicate,
+		policy == orcher.AllowDuplicateFailedOnly && earlier.ended.status() != orcher.StatusCompleted:
+		return ""
+	default:
+		return "a workflow with this id has already run, and the start's WorkflowIDReusePolicy does not allow running it again"
+	}
 }
 
 // TestWorkflowHandle works with a workflow in a test environment.
@@ -338,7 +359,7 @@ func (h *TestWorkflowHandle[O]) Cancel() {
 // Terminate ends the workflow at once.
 func (h *TestWorkflowHandle[O]) Terminate(reason string) {
 	if r := h.run(); r.ended == nil {
-		r.end(ended{end: kernel.End_END_TERMINATED, failure: &kernel.Failure{Message: reason, Code: kernel.FailureCode_FAILURE_CODE_TERMINATED}})
+		r.terminate(reason)
 	}
 	h.env.work()
 }

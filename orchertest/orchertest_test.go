@@ -218,7 +218,7 @@ func TestAParentTakesItsChildrenWithIt(t *testing.T) {
 		if _, err := env.ExecuteWorkflow(leaves, policy); err != nil {
 			t.Errorf("%v: %v", policy, err)
 		}
-		_, err := env.StartWorkflow(waits, none{}, orcher.StartWorkflowOptions{WorkflowID: "left"})
+		_, err := env.StartWorkflow(waits, none{}, orcher.StartWorkflowOptions{WorkflowID: "left", WorkflowIDReusePolicy: orcher.AllowDuplicate})
 		if running := err != nil; running != (policy == orcher.OrphanAbandon) {
 			t.Errorf("%v: left running is %v", policy, running)
 		}

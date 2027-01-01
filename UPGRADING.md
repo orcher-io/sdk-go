@@ -54,6 +54,12 @@ You can set these before you upgrade the engine: older engines know them too.
 Starts without a `WorkflowID` get a random one and are not affected, nor are
 child workflows, retries, restarts and runs on a cron schedule.
 
+## 0.3.0
+
+`orchertest` follows `WorkflowIDReusePolicy`, which it used to ignore. A test
+that starts an ID again after its workflow has ended needs to set
+`AllowDuplicate`, as the program does with an engine that starts an ID once.
+
 ## 0.2.4
 
 A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and
