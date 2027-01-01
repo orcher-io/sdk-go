@@ -20,14 +20,15 @@ import (
 // recorded, whether they came in one activation or in several. So the code
 // takes its steps in the same order when it is replayed as when it first ran.
 type Run struct {
-	runner   *Runner
-	ref      *kernel.RunRef
-	started  *kernel.RunStarted
-	random   *Random
-	now      time.Time
-	state    map[string][]byte
-	verify   bool
-	activity []byte // the activation being answered, by its id
+	runner    *Runner
+	ref       *kernel.RunRef
+	started   *kernel.RunStarted
+	random    *Random
+	startedAt time.Time
+	now       time.Time
+	state     map[string][]byte
+	verify    bool
+	activity  []byte // the activation being answered, by its id
 
 	coroutines []*coroutine
 	current    *coroutine

@@ -89,8 +89,12 @@ var (
 		if err != nil {
 			return false, err
 		}
+		started := ctx.Time().StartedAt()
 		if err := ctx.Sleep(10 * time.Millisecond); err != nil {
 			return false, err
+		}
+		if took := ctx.Time().Elapsed(); !ctx.Time().StartedAt().Equal(started) || took < 10*time.Millisecond || took > time.Minute {
+			return false, fmt.Errorf("started at %v and then at %v, and %v have passed", started, ctx.Time().StartedAt(), took)
 		}
 		if !ctx.Time().Now().After(now) {
 			return false, errors.New("the clock did not move over a wait")
