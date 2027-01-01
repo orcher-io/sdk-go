@@ -212,19 +212,20 @@ func (w *Runner) runFor(a *kernel.RunActivation) (*Run, error) {
 	}
 
 	r := &Run{
-		runner:   w,
-		ref:      ref,
-		started:  started,
-		random:   NewRandom(seed),
-		now:      at,
-		state:    make(map[string][]byte),
-		outcomes: make(map[string]*outcome),
-		waiting:  make(map[string][]*Call),
-		named:    make(map[string]bool),
-		events:   make(map[string][]*event),
-		children: make(map[string]string),
-		answers:  make(map[string]bool),
-		novel:    !replaying,
+		runner:    w,
+		ref:       ref,
+		started:   started,
+		random:    NewRandom(seed),
+		startedAt: at,
+		now:       at,
+		state:     make(map[string][]byte),
+		outcomes:  make(map[string]*outcome),
+		waiting:   make(map[string][]*Call),
+		named:     make(map[string]bool),
+		events:    make(map[string][]*event),
+		children:  make(map[string]string),
+		answers:   make(map[string]bool),
+		novel:     !replaying,
 	}
 	r.Start(func() {
 		result, err := workflow(r, FirstPayload(started.GetInput()))
