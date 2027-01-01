@@ -140,7 +140,7 @@ func (c *Client) call(ctx context.Context, workflowID string, call *client.Clien
 }
 
 // WorkflowIDReusePolicy says what starting a workflow does when its id has
-// been used. Left unset, the engine decides: from engine ENGINE_VERSION on it
+// been used. Left unset, the engine decides: from engine 0.9.0 on it
 // is RejectDuplicate, and before that it was AllowDuplicate.
 //
 // A start that is refused returns a WorkflowError with the code
@@ -184,7 +184,7 @@ type StartWorkflowOptions struct {
 	// RetryPolicy runs it again when it fails. By default it is not retried.
 	RetryPolicy *RetryPolicy
 	// WorkflowIDReusePolicy says what to do when the id has been used. The
-	// default is the engine's, RejectDuplicate from engine ENGINE_VERSION on.
+	// default is the engine's, RejectDuplicate from engine 0.9.0 on.
 	WorkflowIDReusePolicy WorkflowIDReusePolicy
 	// Priority runs it before waiting workflows of a lower priority.
 	Priority uint32

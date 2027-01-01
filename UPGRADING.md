@@ -25,7 +25,7 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
-## With engine ENGINE_VERSION: a workflow ID starts once
+## With engine 0.9.0: a workflow ID starts once
 
 This comes with the engine, whatever version of the SDK you use. Starting a
 workflow under an ID that an earlier run has used is now refused unless the
