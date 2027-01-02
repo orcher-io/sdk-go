@@ -25,9 +25,30 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
-## 0.2.4
+## 0.2.5
 
-### Settings from the environment
+A worker now gets its work over one stream instead of by polling, with an
+engine that serves the stream. Engine 0.9.0 and later do so by default, and
+older ones only with `ORCHER_WORKER_SESSIONS_ENABLED=true` set on them. With an
+engine that does not serve it, the worker polls, as before. To keep polling, set
+it on the worker:
+
+```go
+orcher.NewWorkerBuilder().Transport(orcher.TransportPoll)
+```
+
+`WorkflowPollerCount`, `TaskPollerCount` and `ActorPollerCount` count only when
+the worker polls. `TransportStream` is now the zero value of `Transport`.
+
+The stream is one long call. A proxy or load balancer between the worker and
+the engine must let it stay open; if it cuts long or idle calls, raise those
+limits for `orcher.v1.WorkerSession`, or keep polling.
+
+After an engine upgrade that turns the stream on, a worker that is already
+running can take five to six minutes to move to it. Restart the worker to move
+it at once.
+
+## 0.2.4
 
 A client and a worker now read `ORCHER_SERVER_URL`, `ORCHER_NAMESPACE` and
 `ORCHER_API_KEY` for what the code does not set, and a worker also reads
@@ -41,23 +62,6 @@ one of these for something else, set that value in code.
   `ORCHER_API_KEY` set, ignored until now, and uses an `http://` address of
   another machine therefore refuses to connect. Use https, or set
   `ORCHER_ALLOW_PLAINTEXT_CREDENTIALS=true`.
-
-### Work comes over a stream
-
-A worker now gets its work over one stream instead of by polling, with an
-engine that serves the stream. With any other engine it polls, as before. To
-keep polling, set it on the worker:
-
-```go
-orcher.NewWorkerBuilder().Transport(orcher.TransportPoll)
-```
-
-`WorkflowPollerCount`, `TaskPollerCount` and `ActorPollerCount` count only when
-the worker polls. `TransportStream` is now the zero value of `Transport`.
-
-After an engine upgrade that turns the stream on, a worker that is already
-running can take five to six minutes to move to it. Restart the worker to move
-it at once.
 
 ## 0.2.1
 
