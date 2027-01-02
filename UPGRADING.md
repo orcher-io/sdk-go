@@ -25,9 +25,13 @@ The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
 | `ctx.Patched` | 0.7.12 |
 | Streams | 0.7.15 |
 
-## With engine 0.9.0: a workflow ID starts once
+## With engine 0.9.0
 
-This comes with the engine, whatever version of the SDK you use. Starting a
+These come with the engine, whatever version of the SDK you use.
+
+### A workflow ID starts once
+
+Starting a
 workflow under an ID that an earlier run has used is now refused unless the
 start allows it. Until now it was refused only while the earlier run was open,
 and ran the whole workflow again after that.
@@ -53,6 +57,11 @@ Code that means to run an ID again has to say so in `StartWorkflowOptions`:
 You can set these before you upgrade the engine: older engines know them too.
 Starts without a `WorkflowID` get a random one and are not affected, nor are
 child workflows, retries, restarts and runs on a cron schedule.
+
+### An update ID runs once
+
+`UpdateWithOptions` under the `UpdateID` of an update that was answered before
+returns that answer, and no longer runs the handler again.
 
 ## 0.2.4
 
