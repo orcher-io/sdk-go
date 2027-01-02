@@ -334,12 +334,15 @@ func (h *WorkflowHandle[O]) Update[A, R any](ctx context.Context, update *Update
 type UpdateOptions struct {
 	// UpdateID names the update. The default is a new ID for each call.
 	//
-	// A call under the ID of an update that is still waiting for its answer
-	// joins that update: the handler runs once, and both calls get its answer.
-	// The ID does not make an update run only once for good. Once the update
-	// is answered, or its caller has gone, asking again under the same ID can
-	// run the handler again. On engines before 0.8.0, only calls that reach
-	// the same engine join.
+	// From engine 0.9.0 on, the handler runs once for an ID: a call under the
+	// ID of an update that still waits for its answer joins it, and one under
+	// the ID of an answered update gets that answer, also once the run has
+	// ended. A run that restarted fresh gives the answers of the run before it
+	// for 10 minutes.
+	//
+	// Older engines only let a call join an update that still waits. Once it
+	// is answered, or its caller has gone, asking again can run the handler
+	// again. Before 0.8.0, only calls that reach the same engine join.
 	UpdateID string
 }
 
