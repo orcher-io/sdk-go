@@ -140,26 +140,34 @@ func (c *Client) call(ctx context.Context, workflowID string, call *client.Clien
 }
 
 // WorkflowIDReusePolicy says what starting a workflow does when its id has
-// been used.
+// been used. Left unset, the engine decides: from engine 0.9.0 on it
+// is RejectDuplicate, and before that it was AllowDuplicate.
+//
+// A start that is refused returns a WorkflowError with the code
+// CodeWorkflowAlreadyExists and the RunID of the earlier run. The engine knows
+// an id for as long as it keeps the run.
 type WorkflowIDReusePolicy int
 
 const (
-	// AllowDuplicate starts a new run once the earlier one has ended. It is
-	// the default.
+	// AllowDuplicate starts a new run once the earlier one has ended, however
+	// it ended.
 	AllowDuplicate WorkflowIDReusePolicy = iota + 1
 	// AllowDuplicateFailedOnly starts a new run only when the earlier one did
-	// not complete.
+	// not complete: it failed, timed out, was cancelled or was terminated.
 	AllowDuplicateFailedOnly
 	// RejectDuplicate never uses an id twice.
 	RejectDuplicate
-	// TerminateIfRunning ends the earlier run if it is still running.
+	// TerminateIfRunning starts a new run, and first ends the earlier one if it
+	// is still running.
 	TerminateIfRunning
 )
 
 // StartWorkflowOptions says how a workflow starts. A field left at zero takes
 // its default.
 type StartWorkflowOptions struct {
-	// WorkflowID names the workflow. The default is a random UUID.
+	// WorkflowID names the workflow. The default is a random UUID. An id of
+	// your own, such as an order's, is how a workflow starts only once: see
+	// WorkflowIDReusePolicy.
 	WorkflowID string
 	// TaskQueue is the queue its worker serves. It is required.
 	TaskQueue string
@@ -175,7 +183,8 @@ type StartWorkflowOptions struct {
 	CronSchedule string
 	// RetryPolicy runs it again when it fails. By default it is not retried.
 	RetryPolicy *RetryPolicy
-	// WorkflowIDReusePolicy says what to do when the id has been used.
+	// WorkflowIDReusePolicy says what to do when the id has been used. The
+	// default is the engine's, RejectDuplicate from engine 0.9.0 on.
 	WorkflowIDReusePolicy WorkflowIDReusePolicy
 	// Priority runs it before waiting workflows of a lower priority.
 	Priority uint32
@@ -325,12 +334,15 @@ func (h *WorkflowHandle[O]) Update[A, R any](ctx context.Context, update *Update
 type UpdateOptions struct {
 	// UpdateID names the update. The default is a new ID for each call.
 	//
-	// A call under the ID of an update that is still waiting for its answer
-	// joins that update: the handler runs once, and both calls get its answer.
-	// The ID does not make an update run only once for good. Once the update
-	// is answered, or its caller has gone, asking again under the same ID can
-	// run the handler again. On engines before 0.8.0, only calls that reach
-	// the same engine join.
+	// From engine 0.9.0 on, the handler runs once for an ID: a call under the
+	// ID of an update that still waits for its answer joins it, and one under
+	// the ID of an answered update gets that answer, also once the run has
+	// ended. A run that restarted fresh gives the answers of the run before it
+	// for 10 minutes.
+	//
+	// Older engines only let a call join an update that still waits. Once it
+	// is answered, or its caller has gone, asking again can run the handler
+	// again. Before 0.8.0, only calls that reach the same engine join.
 	UpdateID string
 }
 

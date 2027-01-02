@@ -16,6 +16,44 @@ change is listed here.
 - It is removed only in a major release. Before 1.0 that means a release that
   says so here; nothing deprecated is removed in 0.x without one.
 
+## With engine 0.9.0
+
+These come with the engine, whatever version of the SDK you use.
+
+### A workflow ID starts once
+
+Starting a
+workflow under an ID that an earlier run has used is now refused unless the
+start allows it. Until now it was refused only while the earlier run was open,
+and ran the whole workflow again after that.
+
+The refusal is a `*WorkflowError` with `CodeWorkflowAlreadyExists` and the
+earlier run's `RunID`. To go on with that run, take a handle on the ID:
+
+```go
+handle, err := client.StartWorkflow(ctx, FulfillOrder, order, options)
+if failed, ok := errors.AsType[*orcher.WorkflowError](err); ok && failed.Code == orcher.CodeWorkflowAlreadyExists {
+	handle, err = client.GetWorkflowHandle(FulfillOrder, order.ID), nil
+}
+```
+
+Code that means to run an ID again has to say so in `StartWorkflowOptions`:
+
+| You want | `WorkflowIDReusePolicy` |
+|---|---|
+| A new run once the earlier one has ended | `AllowDuplicate`, the default until now |
+| A new run only if the earlier one did not complete | `AllowDuplicateFailedOnly` |
+| A new run in any case, ending one that is still open | `TerminateIfRunning` |
+
+You can set these before you upgrade the engine: older engines know them too.
+Starts without a `WorkflowID` get a random one and are not affected, nor are
+child workflows, retries, restarts and runs on a cron schedule.
+
+### An update ID runs once
+
+`UpdateWithOptions` under the `UpdateID` of an update that was answered before
+returns that answer, and no longer runs the handler again.
+
 ## Supported engines
 
 The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
