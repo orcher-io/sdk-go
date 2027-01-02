@@ -16,15 +16,6 @@ change is listed here.
 - It is removed only in a major release. Before 1.0 that means a release that
   says so here; nothing deprecated is removed in 0.x without one.
 
-## Supported engines
-
-The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
-
-| Feature | Engine |
-|---|---|
-| `ctx.Patched` | 0.7.12 |
-| Streams | 0.7.15 |
-
 ## With engine 0.9.0
 
 These come with the engine, whatever version of the SDK you use.
@@ -62,6 +53,15 @@ child workflows, retries, restarts and runs on a cron schedule.
 
 `UpdateWithOptions` under the `UpdateID` of an update that was answered before
 returns that answer, and no longer runs the handler again.
+
+## Supported engines
+
+The SDK is tested with engine 0.7.11 and later. Two features need a newer one:
+
+| Feature | Engine |
+|---|---|
+| `ctx.Patched` | 0.7.12 |
+| Streams | 0.7.15 |
 
 ## 0.2.4
 
