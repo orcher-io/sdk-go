@@ -18,6 +18,24 @@ import (
 	"github.com/orcher-io/sdk-go/internal/proto/kernel"
 )
 
+func TestAWorkerUsesTheStreamUnlessItIsToldToPoll(t *testing.T) {
+	var unset Transport
+	for _, c := range []struct {
+		name    string
+		builder *WorkerBuilder
+		want    host.Transport
+	}{
+		{"by default", NewWorkerBuilder(), host.Transport_TRANSPORT_STREAM},
+		{"zero value", NewWorkerBuilder().Transport(unset), host.Transport_TRANSPORT_STREAM},
+		{"stream", NewWorkerBuilder().Transport(TransportStream), host.Transport_TRANSPORT_STREAM},
+		{"poll", NewWorkerBuilder().Transport(TransportPoll), host.Transport_TRANSPORT_POLL},
+	} {
+		if got := c.builder.options.Transport; got != c.want {
+			t.Errorf("%s: got %v, not %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestAWorkerSaysAllThatIsWrong(t *testing.T) {
 	elsewhere := Task[empty, empty]("elsewhere", nil)
 	run := func(TaskContext, empty) (empty, error) { return empty{}, nil }
